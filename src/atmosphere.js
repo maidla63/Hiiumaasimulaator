@@ -382,6 +382,7 @@ const { setupAtmosphere, atmosphereTick, islandHour, islandTime, setWeatherMode,
     }));
     flakes.frustumCulled = false;
     scene.add(flakes);
+    scene.userData.precipitation = [drops, flakes];
 
     // A few beads kick up together on impact. Sample terrain once per hit,
     // keeping the splash fixed to the ground as the camera moves past it.
@@ -414,17 +415,19 @@ const { setupAtmosphere, atmosphereTick, islandHour, islandTime, setWeatherMode,
     spray.frustumCulled = false;
     scene.add(spray);
     const previous = new T.Vector3();
-    return (t, dt, daylight) => {
+    return (t, dt, daylight, islandCamera) => {
       const power = rainAmount.value;
-      flakes.visible = power > 0.01 && !!snowNow[0] && !inSalon() && !inGarage();
-      drops.visible = power > 0.01 && !snowNow[0] && !inSalon() && !inGarage();
-      spray.visible = drops.visible && !lite;
+      const outside = islandCamera || (!inSalon() && !inGarage());
+      const eye = islandCamera || camera;
+      flakes.visible = power > 0.01 && !!snowNow[0] && !!outside;
+      drops.visible = power > 0.01 && !snowNow[0] && !!outside;
+      spray.visible = drops.visible && !lite && !islandCamera;
       if (!drops.visible && !flakes.visible) return;
       uniforms.time.value = t;
       uniforms.light.value = 0.19 + daylight * 0.81;
-      uniforms.drift.value.subVectors(camera.position, previous)
+      uniforms.drift.value.subVectors(eye.position, previous)
         .divideScalar(Math.max(dt, 0.001)).clampLength(0, 32);
-      previous.copy(camera.position);
+      previous.copy(eye.position);
       geo.setDrawRange(0, (lite ? 1150 : 4600) * 2);
       if (!spray.visible) return;
       let i = 0;
@@ -471,7 +474,7 @@ const { setupAtmosphere, atmosphereTick, islandHour, islandTime, setWeatherMode,
       "vec3(.62,.4,.15)*fogSun",
       "vec3(.62,.4,.15)*fogSun*smoothstep(.06,.48,fogColor.g)",
     );
-    update = (dt) => {
+    update = (dt, islandCamera) => {
       const t = (s.islandSeconds = (s.islandSeconds || 0) + dt);
       const h = hour();
       const daylight = smooth(h, 3.8, 6.8) * (1 - smooth(h, 19.5, 22.5));
@@ -528,13 +531,13 @@ const { setupAtmosphere, atmosphereTick, islandHour, islandTime, setWeatherMode,
         (1.08 + (brightness - 1.08) * daylight) * (1 - cover * 0.78);
       nightDirection.copy(SUN).lerp(u.lunar.value, u.moonPower.value).normalize();
       sun.position.copy(sun.target.position).addScaledVector(nightDirection, 95);
-      lamps(t, 1 - daylight, cover);
-      rain(t, dt, daylight);
+      if(!islandCamera)lamps(t, 1 - daylight, cover);
+      rain(t, dt, daylight, islandCamera);
     };
     update(0);
   }
-  function atmosphereTick(dt) {
-    update?.(dt);
+  function atmosphereTick(dt, islandCamera) {
+    update?.(dt,islandCamera);
   }
   return { setupAtmosphere, atmosphereTick, islandHour: hour, islandTime, setWeatherMode, cycleWeather };
 })();

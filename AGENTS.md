@@ -97,6 +97,15 @@ Run commands from the repository root. Game sources below are under `src/`, test
 | `hud.js` | Source: screen texts, driving dashboard and minimap |
 | `maps.js` | Source: full-screen map: search, place cards, directions, satellite layer |
 | `real-map.js`, `real-data.js`, `real-buildings.js`, `real-roads.js`, `real-woods.js`, `real-square.js`, `real-shops.js` | Metre-scale 3D layer on M then 1. Refresh with tools/extract_hiiumaa.py and tools/pack_real_map.py as in docs/kaart.md. Check with tests/test_real_map.py. |
+| `real-opening.js` | First campaign job on the metre-scale map. Uses the same campaign progress and payout as its classic-map version. |
+| `real-photo.js` | Photo story anchors at the metre-scale museum and harbour. |
+| `real-kopu.js` | Kõpu campaign trip on the metre-scale road network, with deadlines derived from road lengths. |
+| `real-road-trial.js` | Metre-scale ordered checkpoints and deadlines for the Pompsud test-drive story. |
+| `real-police.js`, `real-wrong-key.js` | Metre-scale patrol routes and the Wrong Key story between Selver and Heltermaa. |
+| `real-ferry-story.js` | Metre-scale ferry story checkpoints in Sõru, Ristna and Heltermaa. |
+| `real-save.js` | Selects a real-world starting landmark the first time a legacy save opens the 1:1 map. |
+| `real-taxi.js` | Metre-scale taxi stops, fare persistence and tip calculation. |
+| `real-boats.js` | Boardable boats and safe shore points on the metre-scale map. |
 | `real-quays.js`, `real-harbours.js`, `real-marinas.js`, `real-kaina.js`, `real-posti.js` | Metre-scale piers, ferry terminals, small craft and Käina. Refresh dock polygons with tools/make_quays.py. |
 | `real-roofs.js`, `real-facades.js` | Blender exports from tools/make_houses.py and tools/make_facades.py. Generate editable files locally as in docs/kaart.md. |
 | `craft.js` | Source: aeroplane, parachute, motorboats, air mail and fishing nets |

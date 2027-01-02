@@ -1,6 +1,6 @@
 // Coordinates are east and south in metres. Polygon holes stay open for courtyards.
 // The square's individually modelled buildings still use these collision outlines.
-function buildRealBuildings(root, T, features, roofMeshes) {
+function buildRealBuildings(root, T, features, roofMeshes, heightAt=()=>0) {
   const special = new Set([215390004,1123673924,1124458195,1123423126,215388991,249448393,31299699,251781723,1304839791,709025969,213321292,211207815,213318718]);
   const cells = new Map(), visible = new Map(), size = 240;
   const key = (i,j) => i*4096+j;
@@ -12,7 +12,7 @@ function buildRealBuildings(root, T, features, roofMeshes) {
       left=Math.min(left,ring[i]);right=Math.max(right,ring[i]);
       top=Math.min(top,ring[i+1]);bottom=Math.max(bottom,ring[i+1]);
     }
-    const house={feature,left,right,top,bottom};
+    const house={feature,left,right,top,bottom,base:heightAt((left+right)/2,(top+bottom)/2)};
     for(let i=cell(left-2);i<=cell(right+2);i++) for(let j=cell(top-2);j<=cell(bottom+2);j++){
       const id=key(i,j);
       if(!cells.has(id)) cells.set(id,[]);
@@ -159,7 +159,10 @@ function buildRealBuildings(root, T, features, roofMeshes) {
         for(let i=0,j=path.length-2;i<path.length;j=i,i+=2){
           const x=path[j],z=path[j+1],a=path[i],b=path[i+1];
           const w=Math.hypot(a-x,b-z);
-          sides.push(x,0,z,a,0,b,a,eave,b,x,0,z,a,eave,b,x,eave,z);
+          const mid=heightAt((x+a)/2,(z+b)/2);
+          const groundA=Math.min(h.base,mid,heightAt(x,z))-.18, groundB=Math.min(h.base,mid,heightAt(a,b))-.18;
+          const top=h.base+eave;
+          sides.push(x,groundA,z,a,groundB,b,a,top,b,x,groundA,z,a,top,b,x,top,z);
           const range=w<2||small||width*depth>2000?0:Math.round(w/3.7);
           const bay=range&&path===outer&&i===front?Math.floor(range/2):-1;
           doors.push(bay,bay,bay,bay,bay,bay);
@@ -176,14 +179,14 @@ function buildRealBuildings(root, T, features, roofMeshes) {
           const c=tri[i]===2?brick:tri[i]===1?roof:wall;
           for(let n=1;n<4;n++){
             const t=tri[i+n]*3;
-            caps.push(origin[0]+pos[t],pos[t+1],origin[1]+pos[t+2]);
+            caps.push(origin[0]+pos[t],h.base+pos[t+1],origin[1]+pos[t+2]);
             tile.push(c.r,c.g,c.b);
           }
         }
       }else{
         const triangles=T.ShapeUtils.triangulateShape(points[0],points.slice(1)), flat=points.flat();
         for(const tri of triangles)for(const n of tri){
-          caps.push(flat[n].x,height,flat[n].y);
+          caps.push(flat[n].x,h.base+height,flat[n].y);
           tile.push(roof.r,roof.g,roof.b);
         }
       }
@@ -246,7 +249,7 @@ function buildRealBuildings(root, T, features, roofMeshes) {
             if(cost>budget)continue;
             budget-=cost;
           }
-          pose.position.set(a,door?.03:(level+.245)*storey,c);
+          pose.position.set(a,h.base+(door?.03:(level+.245)*storey),c);
           pose.scale.set(Math.min(1.35,w/bays*.34),door?Math.min(1,storey/2.6):storey*.34,1);
           pose.updateMatrix();
           part.setMatrixAt(part.count++,pose.matrix);
@@ -323,11 +326,12 @@ function buildRealBuildings(root, T, features, roofMeshes) {
 
 // The two iron lighthouses have point locations instead of building polygons.
 // Keep the original Kõpu footprint for collision with its stone buttresses.
-function realBeacons(root,T,names) {
+function realBeacons(root,T,names,heightAt=()=>0) {
   function tower(name,x,z,height,r,stone=false) {
     names[name]=[x,z];
     const group=new T.Group(), red=0xb6372b, white=0xf5f2e7, dark=0x293941;
-    group.position.set(x,0,z);
+    group.name=name;
+    group.position.set(x,heightAt(x,z),z);
     root.add(group);
     const ristna=name.startsWith("Ristna"), base=height-7;
     const wall=ristna?red:white;
@@ -343,12 +347,16 @@ function realBeacons(root,T,names) {
     }
     if(stone){
       group.rotation.y=-.073;
-      put(new T.BoxGeometry(10.3,base,10.3),white,base/2);
+      const foot=Math.min(...[-1,1].flatMap(a=>[-1,1].map(b=>heightAt(x+a*8,z+b*8))));
+      const foundation=Math.max(.22,group.position.y-foot+.18);
+      put(new T.BoxGeometry(10.3,base+foundation,10.3),white,(base-foundation)/2);
       for(let i=0;i<4;i++){
         const yaw=i*Math.PI/2;
         const brace=new T.BoxGeometry(i===0?7:5,21,5);
         for(let j=0;j<brace.attributes.position.count;j++){
-          if(brace.attributes.position.getY(j)>0)brace.attributes.position.setZ(j,-2.5);
+          const coords=brace.attributes.position;
+          if(coords.getY(j)>0)coords.setZ(j,-2.5);
+          else coords.setY(j,coords.getY(j)-foundation);
         }
         brace.computeVertexNormals();
         put(brace,white,10.5,7.53,yaw);

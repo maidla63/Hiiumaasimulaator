@@ -641,7 +641,7 @@ function carHeight(dt) {
 }
 // Two combustion pulses per revolution. The first oscillator supplies the
 // exhaust thump, the second the sharp injector clatter, the third the crank.
-function dieselSound(rpm, exhaust) {
+function dieselSound(rpm, exhaust, pull = dieselThrottle() && !motor.change) {
   const now = audioCtx.currentTime;
   if (!engine.diesel) {
     const real = new Float32Array(33), imag = new Float32Array(33);
@@ -655,7 +655,7 @@ function dieselSound(rpm, exhaust) {
     engine.notes[2][0].type = "sine";
     engine.diesel = true;
   }
-  const load = dieselThrottle() && !motor.change ? 0.9 : 0;
+  const load = pull ? 0.9 : 0;
   const firing = rpm / 30;
   for (const [i, ratio] of [1, 2, 0.5].entries())
     engine.notes[i][0].frequency.setTargetAtTime(firing * ratio, now, 0.075);
@@ -731,9 +731,11 @@ function makeExhaustFlash() {
   }
   return flame;
 }
-function engineSound() {
-  const scooter = ridingScooter();
-  if ((!s.car && !scooter && !craft?.tone) || roadEngineCutoff()) {
+function engineSound(view) {
+  const onRealMap=view!==undefined;
+  const scooter=onRealMap?null:ridingScooter(), vehicle=onRealMap?view?.car:myCar;
+  const airframe=onRealMap?null:craft;
+  if (onRealMap ? !vehicle||view.cutoff : ((!s.car && !scooter && !craft?.tone) || roadEngineCutoff())) {
     engine?.gain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
     return;
   }
@@ -754,21 +756,21 @@ function engineSound() {
       filter.connect(gain).connect(audioGroups.engine);
       engine = { gain, filter, notes };
     }
-    const spec = !craft && !scooter && carSpec();
-    const rpm = craft ? 0 : roadRevs(scooter, spec);
-    const exhaust = spec ? partLevel("exhaust") : 0;
-    if (spec && myCar.userData.kit?.diesel) return dieselSound(rpm, exhaust);
+    const spec=onRealMap?view.spec:!craft&&!scooter&&carSpec();
+    const rpm=onRealMap?view.rpm:craft?0:roadRevs(scooter,spec);
+    const exhaust=spec?(onRealMap?buildOf(vehicle)?.exhaust||0:partLevel("exhaust")):0;
+    if(spec&&vehicle.userData.kit?.diesel)return dieselSound(rpm,exhaust,onRealMap?view.pull:undefined);
     if (engine.diesel) {
       for (const [o] of engine.notes) o.type = "sawtooth";
       engine.filter.frequency.cancelScheduledValues(audioCtx.currentTime);
       engine.diesel = false;
     }
     // The note climbs with the revs and drops on each gear change. Motorcycles have five simple gears.
-    const rev = craft ? 0.15 + craft.throttle * 0.85 : spec ? rpm / 6600 : rpm;
+    const rev = airframe ? 0.15 + airframe.throttle * 0.85 : spec ? rpm / 6600 : rpm;
     for (const [o, k] of engine.notes)
-      o.frequency.setTargetAtTime((scooter ? 85 + scooter.accel + rev * 175 : (52 + rev * 120) * (craft?.tone || myCar.userData.kit?.tone || 1)) * k, audioCtx.currentTime, 0.05);
+      o.frequency.setTargetAtTime((scooter ? 85 + scooter.accel + rev * 175 : (52 + rev * 120) * (view?.tone || airframe?.tone || vehicle.userData.kit?.tone || 1)) * k, audioCtx.currentTime, 0.05);
     engine.filter.frequency.value = (260 + rev * 900) * (exhaust ? 1.24 : 1);
-    engine.gain.gain.setTargetAtTime(s.car && outOfFuel() ? 0 : (0.018 + rev * 0.022) * (exhaust ? 1.65 : 1), audioCtx.currentTime, 0.1);
+    engine.gain.gain.setTargetAtTime(!onRealMap && s.car && outOfFuel() ? 0 : (0.018 + rev * 0.022) * (exhaust ? 1.65 : 1), audioCtx.currentTime, 0.1);
   } catch {}
 }
 function settleBody(car) {

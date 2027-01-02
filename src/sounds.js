@@ -3,7 +3,7 @@ const vehicleSounds = (() => {
   let graph, carBefore, gearBefore, brakeBefore, observed = false;
   const signalBefore = [undefined, undefined];
   const surface = {}, clamp = (n) => Math.max(0, Math.min(1, n));
-  const paused = () => document.hidden || mapOpen || book.open || optionsPanel.open || workPanel || aid.open;
+  const paused = (onRealMap=false) => document.hidden || (mapOpen&&!onRealMap) || book.open || optionsPanel.open || workPanel || aid.open;
   function prepare() {
     try {
       if (!startAudio() || audioCtx.state !== "running") return null;
@@ -64,8 +64,8 @@ const vehicleSounds = (() => {
     crash: [280, 0.28, 0.30, 82, 0.18], door: [420, 0.15, 0.15, 102, 0.08],
     handbrake: [980, 0.105, 0.11, 140, 0.04], shift: [1250, 0.075, 0.085, 165, 0.03],
   };
-  function hit(kind, strength = 1) {
-    if (paused()) return;
+  function hit(kind, strength = 1, onRealMap=false) {
+    if (paused(onRealMap)) return;
     const g = prepare();
     if (!g) return;
     g.silenced = false;
@@ -101,30 +101,31 @@ const vehicleSounds = (() => {
     for (const lane of graph.lanes) follow(lane.gain, 0, graph.ctx.currentTime, 0.006);
     graph.silenced = true;
   }
-  function tick() {
-    if (paused()) return quiet();
-    const car = s.car && !craft && myCar && !myCar.userData.kit?.bike ? myCar : null;
-    const operable = car && carDamage() < 100;
-    const manual = operable && !route.length && motor.car === car && ride.air < 0.12;
-    const gear = manual ? telemetry.gear : null, handbrake = !!(manual && telemetry.handbrake);
-    if (observed && car !== carBefore) hit("door");
+  function tick(view) {
+    if (paused(!!view)) return quiet();
+    const car=view?view.car:s.car&&!craft&&myCar&&!myCar.userData.kit?.bike?myCar:null;
+    const operable=car&&(view?!view.cutoff:carDamage()<100);
+    const manual=operable&&(view||(!route.length&&motor.car===car&&ride.air<0.12));
+    const sample=view?view:telemetry;
+    const gear = manual ? sample.gear : null, handbrake = !!(manual && sample.handbrake);
+    if (observed && car !== carBefore) hit("door",1,!!view);
     else if (observed && car) {
-      if (gear !== null && gearBefore !== null && gear !== gearBefore) hit("shift");
-      if (handbrake && !brakeBefore) hit("handbrake");
+      if (gear !== null && gearBefore !== null && gear !== gearBefore) hit("shift",1,!!view);
+      if (handbrake && !brakeBefore) hit("handbrake",1,!!view);
     }
     observed = true;
     carBefore = car; gearBefore = gear; brakeBefore = handbrake;
     const g = car ? prepare() : graph;
     if (!g) return;
     g.silenced = false;
-    const t = g.ctx.currentTime, liveSpeed = operable ? Math.hypot(velocity, ride.side || 0) * 3.6 : 0;
+    const t = g.ctx.currentTime, liveSpeed = operable ? (view?view.speed:Math.hypot(velocity,ride.side||0)*3.6) : 0;
     // Physics can stop updating telemetry when a car is totaled or a frame is skipped.
-    const speed = manual ? Math.min(liveSpeed, telemetry.speed) : liveSpeed;
+    const speed = manual ? Math.min(liveSpeed, sample.speed) : liveSpeed;
     // The production surface blends asphalt with gravel roads and narrow forest tracks.
-    const ground = car && ride.air < 0.12 ? getSurfaceAt(s.x, s.y, surface) : null;
+    const ground = view ? view.ground : car && ride.air < 0.12 ? getSurfaceAt(s.x, s.y, surface) : null;
     const loose = ground ? clamp(ground.loose) : 0;
-    const skid = manual && ground ? clamp((Math.abs(telemetry.slipAngle) - 0.08) * 2.1 +
-      (handbrake ? 0.58 : telemetry.brake * 0.12)) * clamp(speed / 26) : 0;
+    const skid = manual && ground ? clamp((Math.abs(sample.slipAngle) - 0.08) * 2.1 +
+      (handbrake ? 0.58 : sample.brake * 0.12)) * clamp(speed / 26) : 0;
     const hard = skid * (1 - loose * 0.86);
     const fade = speed < 0.02 ? 0.006 : 0.05;
     follow(g.wind.gain, 0.068 * clamp((speed - 16) / 135) ** 1.45, t, fade);

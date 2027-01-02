@@ -1,6 +1,6 @@
 // Nearby cars on the metre-scale road network. They use the same car models
 // and right-hand travel as the campaign without touching its traffic state.
-function makeRealTraffic(group, graph, sources, clone = openingClone) {
+function makeRealTraffic(group, graph, sources, clone = openingClone, heightAt = () => 0) {
   const members = [], limit = 4;
   // Through roads are at least 4.7 m wide. Keep enough separation for two cars.
   const laneOffset = 1.35;
@@ -13,7 +13,13 @@ function makeRealTraffic(group, graph, sources, clone = openingClone) {
     });
   }
   function blocks(x,z,radius) {
-    return members.some(({car})=>Math.hypot(x-car.position.x,z-car.position.z)<radius+2);
+    return members.some(({car,width,length})=>{
+      const dx=x-car.position.x,dz=z-car.position.z;
+      const c=Math.cos(car.rotation.y), s=Math.sin(car.rotation.y);
+      const side=Math.max(0,Math.abs(dx*c-dz*s)-width);
+      const fore=Math.max(0,Math.abs(dx*s+dz*c)-length);
+      return side*side+fore*fore<radius*radius;
+    });
   }
   function spawn(x,z) {
     if (!sources.length) return;
@@ -23,14 +29,15 @@ function makeRealTraffic(group, graph, sources, clone = openingClone) {
       if (blocks(a,b,13)) continue;
       const total=path.reduce((sum,p,i)=>i ? sum+Math.hypot(p[0]-path[i-1][0],p[1]-path[i-1][1]) : sum,0);
       if (total < 50) continue;
-      const slot=serial++%sources.length, car=clone(sources[slot]);
+      const slot=serial++%sources.length, source=sources[slot], car=clone(source);
+      const {width,length}=vehicleFootprint(source);
       const [, ,u,v]=along(path,0);
       car.name="Hiiumaa 1:1 · liiklus";
       car.visible=true;
-      car.position.set(a,.075,b);
+      car.position.set(a,heightAt(a,b)+.075,b);
       car.rotation.set(0,-Math.atan2(u,-v),0);
       group.add(car);
-      members.push({car,path,total,at:0,speed:5,cruise:10+slot%4});
+      members.push({car,path,total,at:0,speed:5,cruise:10+slot%4,width,length});
     }
   }
   function tick(dt,x,z,playerDriving) {
@@ -63,14 +70,14 @@ function makeRealTraffic(group, graph, sources, clone = openingClone) {
         target=Math.min(target,Math.sqrt(9*room));
         if(ahead<=gap+.3)member.speed=0;
       }
-      yieldFor(x,z,carGap,playerDriving?2.45:1.75);
+      yieldFor(x,z,carGap,playerDriving?2.14:1.75);
       for(const other of members)if(other!==member)yieldFor(other.car.position.x,other.car.position.z,5.1,2.1);
       const delta=target-member.speed;
       member.speed+=Math.max(-8*dt,Math.min(3.2*dt,delta));
       if(dt>0)member.speed=Math.min(member.speed,clearance/dt);
       member.at=Math.min(total,at+member.speed*dt);
       const [px,pz,dirX,dirZ]=along(path,Math.min(member.at,total-.001));
-      car.position.set(px,.075,pz);
+      groundRealCar(car,px,pz,dirX,dirZ,heightAt,.075);
       const heading = -Math.atan2(dirX,-dirZ), error = heading-car.rotation.y;
       car.rotation.y+=Math.atan2(Math.sin(error),Math.cos(error))*Math.min(1,dt*9);
     }

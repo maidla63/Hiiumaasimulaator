@@ -963,6 +963,13 @@
       carAt: [773.6, 247.8, Math.PI],
       foot: false,
       story: 0, checkpoint: 0,
+      realOpening: null,
+      realPhoto: 0,
+      realKopu: null,
+      realTrial: null,
+      realWrongKey: null,
+      realFerry: null,
+      realTaxi: null,
       bmws: [], outfits: [0], outfit: 0,
       arms: [],
       ammo: 0,
@@ -1031,6 +1038,13 @@
       game.trials = savedTrials(game.trials);
       game.jumps = savedJumps(game.jumps);
       game.savings = savedSavings(game.savings);
+      game.realOpening = savedRealOpening(game.realOpening, game.story);
+      game.realPhoto = savedRealPhoto(game.realPhoto, game.story);
+      game.realKopu = savedRealKopu(game.realKopu, game.story);
+      game.realTrial = savedRealTrial(game.realTrial, game.story);
+      game.realWrongKey = savedRealWrongKey(game.realWrongKey, game.story);
+      game.realFerry = savedRealFerry(game.realFerry, game.story);
+      game.realTaxi = savedRealTaxi(game.realTaxi);
       if (JSON.stringify(game) !== original) backupLocalState();
       // Older saves parked the car facing the sea.
       if (game.carAt[0] === 773.6 && game.carAt[1] === 247.8) game.carAt[2] = Math.PI;
@@ -1939,7 +1953,7 @@
       if (!prefs.gpuLook || !renderer || lite || document.hidden || mapOpen ||
           openingActive || menuOpen() || optionsPanel.open || workPanel || book.open ||
           bmwOpen || wardrobeOpen) webgpuLook.hide();
-      if (document.hidden || mapOpen || openingActive || menuOpen() || book.open) { vehicleSounds.quiet(); ambience.quiet(); }
+      if (document.hidden || (mapOpen && !realIsland.active) || openingActive || menuOpen() || book.open) { vehicleSounds.quiet(); ambience.quiet(); }
       // The island goes on around the player while a work window is open.
       else if (workPanel) { vehicleSounds.quiet(); ambience.tick(); }
       syncMouseLook();

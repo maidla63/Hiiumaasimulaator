@@ -110,7 +110,7 @@ function buildRealWoods(group,T,woods,buildings,roads) {
       const seed=candidate(i,j),x=i*step+offset(seed),z=j*step+offset(seed>>>16);
       if(!allowed(x,z))continue;
       const pick=random(),type=pick<.08?3:pick<.32?Math.floor(random()*3):dominant;
-      positions.push(x,0,z);
+      positions.push(x,roads.heightAt(x,z),z);
       kinds.push([11,12,10,1.7][type]*(.68+.62*random()),type,random()*40);
     }
     if(!positions.length)return {a,b};
@@ -121,7 +121,7 @@ function buildRealWoods(group,T,woods,buildings,roads) {
     geo.setAttribute("spot",new T.InstancedBufferAttribute(new Float32Array(positions),3));
     geo.setAttribute("kind",new T.InstancedBufferAttribute(new Float32Array(kinds),3));
     geo.instanceCount=positions.length/3;
-    geo.boundingSphere=new T.Sphere(new T.Vector3((a+.5)*size,6,(b+.5)*size),size/Math.SQRT2+12);
+    geo.boundingSphere=new T.Sphere(new T.Vector3((a+.5)*size,6,(b+.5)*size),Math.hypot(size/Math.SQRT2,100)+12);
     const mesh=new T.Mesh(geo,far);
     group.add(mesh);
     return {a,b,mesh};
@@ -142,7 +142,7 @@ function buildRealWoods(group,T,woods,buildings,roads) {
         const u=spot.getX(i),v=spot.getZ(i);
         if((u-x)**2+(v-z)**2>=TREE_NEAR**2)continue;
         const h=kind.getX(i),turn=kind.getZ(i),w=h*(.86+.3*(turn%1));
-        pose.position.set(u,0,v);
+        pose.position.set(u,spot.getY(i),v);
         pose.rotation.set(Math.sin(turn*5)*.035,turn,Math.sin(turn*9)*.035);
         pose.scale.set(w,h,w);
         pose.updateMatrix();

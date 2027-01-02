@@ -73,9 +73,9 @@ function getSurfaceAt(x, z, out = surfaceHere) {
   out.loose = gravel;
   return out;
 }
-function changeGear(q, speed, gas, dt) {
-  const speeds = gearSpeeds(q);
-  if (motor.car !== myCar) Object.assign(motor, { gear: 0, rev: 0, pedal: 0, change: 0, car: myCar });
+function changeGear(q, velocity, gas, dt, {car,motor,tuning}) {
+  const speed = Math.abs(velocity), speeds = gearSpeeds(q);
+  if (motor.car !== car) Object.assign(motor, { gear: 0, rev: 0, pedal: 0, change: 0, car });
   motor.change = Math.max(0, motor.change - dt);
   while (motor.gear > 0 && speed < speeds[motor.gear - 1] * (gas > 0 ? 0.72 : 0.5)) motor.gear--;
   if (!motor.change && motor.gear < speeds.length - 1 && speed > speeds[motor.gear] * (gas > 0 ? 0.96 : 0.8)) {
@@ -89,10 +89,11 @@ function changeGear(q, speed, gas, dt) {
 }
 const driveline = 740; // Watts per kW that reach the road.
 const carPush = { drive: 0, brakes: 0, drag: 0 };
-function pedalForces(q, gas, handbrake, changing, ground, dt) {
+function pedalForces(q, velocity, gas, changing, dt, state) {
+  const {handbrake,ground,motor,tuning,carPush,health}=state;
   // Accelerations along the car in m/s²: from the engine, from the brakes, and from everything that only slows down.
   const speed = Math.abs(velocity), way = Math.sign(velocity);
-  changeGear(q, speed, changing || handbrake ? 0 : gas, dt);
+  changeGear(q, velocity, changing || handbrake ? 0 : gas, dt, state);
   carPush.drag = way * (ground.slow + (q.drag * speed * speed) / tuning.mass);
   carPush.drive = 0;
   carPush.brakes = changing ? way * (27.78 ** 2 / 2 / q.stop) * tuning.brake * ground.grip : 0;
@@ -100,7 +101,6 @@ function pedalForces(q, gas, handbrake, changing, ground, dt) {
   if (gas > 0) {
     const end = q.speeds[motor.gear], ratio = speed / end;
     const rev = Math.max(0.22, Math.min(1, ratio));
-    const health = 1 - carDamage() * 0.007;
     // Softer limiter: the pull fades over the last three per cent of the revs.
     const limit = 1 - smooth(1, 1.03, ratio);
     // The governor tapers upgraded torque before the car's speed limit.
@@ -111,10 +111,11 @@ function pedalForces(q, gas, handbrake, changing, ground, dt) {
 }
 // Sideways force of a tyre: grows with the slip angle, peaks near nine degrees and then fades a little.
 const tyre = (slip) => Math.sin(1.4 * Math.atan(13 * slip));
-function driveFourWheels(q, turn, gas, dt) {
-  if (velocity * gas >= 0 && outOfFuel()) gas = 0; // The brakes still work with an empty tank.
-  const kit = myCar.userData.kit, base = kit?.base || 2.7, handbrake = !!keys[" "], ground = getSurfaceAt(s.x, s.y);
-  fitParts();
+function integrateFourWheels(q, turn, gas, dt, state) {
+  const {car,ground,tuning,ride,handbrake,carPush}=state;
+  let {velocity,yaw,steerNow}=state;
+  if (velocity * gas >= 0 && state.empty) gas = 0; // The brakes still work with an empty tank.
+  const kit = car.userData.kit, base = kit?.base || 2.7;
   // All-terrain tyres bite better on loose ground.
   const grip = ground.grip * (1 + ((kit?.grip || 1) - 1) * ground.loose);
   // Distances from the centre of mass to the front and rear axle.
@@ -124,12 +125,12 @@ function driveFourWheels(q, turn, gas, dt) {
   const steps = Math.max(1, Math.ceil(dt * 120 - 1e-6)), h = dt / steps;
   for (let i = 0; i < steps; i++) {
     const speed = Math.abs(velocity), way = Math.sign(velocity), changing = velocity * gas < 0;
-    pedalForces(q, gas, handbrake, changing, ground, h);
+    pedalForces(q, velocity, gas, changing, h, state);
     // Weight moves back under power and forward under braking. In a bend the inner tyres lift and the axle loses some grip.
     const shift = Math.max(-0.16, Math.min(0.16, (ride.push / 9.81) * high)), lateral = Math.min(1.2, Math.abs(velocity * ride.spin) / 9.81);
     const holdFront = mu * 9.81 * (q.front - shift) * (1 - (q.drive === "f" ? 0.13 : 0.11) * lateral),
       // A hard turn under power lets a driven rear axle break grip on snow. Feed it in above parking speed.
-      driftMode = gas > 0 && turn && (keys.shift || buildOf(myCar)?.diff),
+      driftMode = gas > 0 && turn && state.drift,
       snowTurn = snowNow[0] && gas > 0 && turn ? rear : 0,
       powerSlide = snowTurn * smooth(2.5, 6, speed) * smooth(0.35, 0.8, Math.abs(steerNow)),
       drifting = driftMode || powerSlide > 0.15,
@@ -205,6 +206,15 @@ function driveFourWheels(q, turn, gas, dt) {
   }
   if ((!gas || handbrake) && Math.abs(velocity) < 0.08) velocity = 0;
   if (!velocity && Math.abs(ride.side) < 0.3) ride.side = ride.spin = 0;
+  Object.assign(state,{velocity,yaw,steerNow,gas});
+}
+function driveFourWheels(q, turn, gas, dt) {
+  const handbrake=!!keys[" "],ground=getSurfaceAt(s.x,s.y);
+  fitParts();
+  const state={car:myCar,ground,tuning,ride,handbrake,carPush,motor,velocity,yaw,steerNow,
+    health:1-carDamage()*.007,empty:outOfFuel(),drift:keys.shift||buildOf(myCar)?.diff};
+  integrateFourWheels(q,turn,gas,dt,state);
+  ({velocity,yaw,steerNow,gas}=state);
   const changing = velocity * gas < 0;
   telemetry.speed = Math.hypot(velocity, ride.side) * 3.6;
   telemetry.rpm = motorRevs();

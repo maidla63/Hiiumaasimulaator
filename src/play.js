@@ -402,9 +402,12 @@ function clearPolice() {
     cop.car.visible = false;
   }
 }
+function policeFine(level) {
+  return economy.fines[Math.min(level, economy.fines.length) - 1] || 0;
+}
 function busted() {
   const patrol = cops.filter((c) => c.on).sort((a, b) => dist(a.x, a.z) - dist(b.x, b.z))[0];
-  const level = Math.ceil(stars), fine = economy.fines[Math.min(level, economy.fines.length) - 1] || 0;
+  const level = Math.ceil(stars), fine = policeFine(level);
   s.money -= fine;
   clearPolice();
   // Keep the current job, vehicle and remaining time. Paying is not an escape.
@@ -590,6 +593,19 @@ function startDrive(plan, kind) {
     drive.left = drive.limit = Math.round(drive.left * Math.max(1, dist(...b) / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))));
   }
 }
+function rewardStory(plan) {
+  s.money += plan.pay;
+  s.story++;
+  s.checkpoint = 0;
+  s.realOpening = null;
+  s.realPhoto = 0;
+  s.realKopu = null;
+  s.realTrial = null;
+  s.realWrongKey = null;
+  s.realFerry = null;
+  community.story(plan.title);
+  sagaStep(true);
+}
 function nextStep() {
   drive.step++;
   drive.work = 0;
@@ -608,14 +624,12 @@ function nextStep() {
   if (drive.step === drive.steps.length) {
     if (drive.kind === "trial") return finishTrial();
     const note = jobPay();
-    s.money += drive.pay;
-    if (drive.kind === "story") {
-      s.story++;
-      s.checkpoint = 0;
-      community.story(drive.title);
-      sagaStep(true);
+    if (drive.kind === "story") rewardStory(drive);
+    else {
+      s.money += drive.pay;
+      s.jobs++;
+      community.job(drive.title);
     }
-    else { s.jobs++; community.job(drive.title); }
     banner = { top: drive.title + " tehtud", low: "+" + drive.pay + " €" + note, until: clock + 5 };
     drive = null;
     gps = null;
@@ -949,6 +963,13 @@ function driveSave(g) {
     explored: savedExploration(g.explored),
     spots: Array.isArray(g.spots) ? g.spots.filter((i) => sights[i]) : [],
     story: savedStory(g.story), checkpoint: count(g.checkpoint, 0, 99), ending: count(g.ending, 0, 2),
+    realOpening: savedRealOpening(g.realOpening, g.story),
+    realPhoto: savedRealPhoto(g.realPhoto, g.story),
+    realKopu: savedRealKopu(g.realKopu, g.story),
+    realTrial: savedRealTrial(g.realTrial, g.story),
+    realWrongKey: savedRealWrongKey(g.realWrongKey, g.story),
+    realFerry: savedRealFerry(g.realFerry, g.story),
+    realTaxi: savedRealTaxi(g.realTaxi),
     jobs: count(g.jobs, 0, 1e6),
     trials: savedTrials(g.trials), jumps: savedJumps(g.jumps),
     ...forageSave(g),

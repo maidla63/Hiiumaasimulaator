@@ -94,6 +94,7 @@ function detailPosti(root,T,names,views,roads) {
     for(const [paw,f] of pet.paws)paw.rotation.x=f*.62*Math.sin(9*t);
     walker.limbs[1].fore.localToWorld(hand.set(0,-.28,0));
     pet.dog.localToWorld(collar.set(0,.62,.23));
+    root.worldToLocal(hand);root.worldToLocal(collar);
     const line=leash.geometry.attributes.position;
     line.setXYZ(0,hand.x,hand.y,hand.z);line.setXYZ(1,collar.x,collar.y,collar.z);
     line.needsUpdate=true;

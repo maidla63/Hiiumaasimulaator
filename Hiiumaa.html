@@ -1443,6 +1443,13 @@ function makeKardla() {
       carAt: [773.6, 247.8, Math.PI],
       foot: false,
       story: 0, checkpoint: 0,
+      realOpening: null,
+      realPhoto: 0,
+      realKopu: null,
+      realTrial: null,
+      realWrongKey: null,
+      realFerry: null,
+      realTaxi: null,
       bmws: [], outfits: [0], outfit: 0,
       arms: [],
       ammo: 0,
@@ -1511,6 +1518,13 @@ function makeKardla() {
       game.trials = savedTrials(game.trials);
       game.jumps = savedJumps(game.jumps);
       game.savings = savedSavings(game.savings);
+      game.realOpening = savedRealOpening(game.realOpening, game.story);
+      game.realPhoto = savedRealPhoto(game.realPhoto, game.story);
+      game.realKopu = savedRealKopu(game.realKopu, game.story);
+      game.realTrial = savedRealTrial(game.realTrial, game.story);
+      game.realWrongKey = savedRealWrongKey(game.realWrongKey, game.story);
+      game.realFerry = savedRealFerry(game.realFerry, game.story);
+      game.realTaxi = savedRealTaxi(game.realTaxi);
       if (JSON.stringify(game) !== original) backupLocalState();
       // Older saves parked the car facing the sea.
       if (game.carAt[0] === 773.6 && game.carAt[1] === 247.8) game.carAt[2] = Math.PI;
@@ -2415,19 +2429,23 @@ function savedFuel(data) {
   return Object.fromEntries(Object.entries(data && typeof data === "object" ? data : {})
     .filter(([plate, v]) => plate.length <= 24 && Number.isFinite(v) && v >= 0 && v <= 120).slice(-80));
 }
-function carClass() {
-  const spec = carSpec();
+function carClass(car = myCar) {
+  const spec = carSpec(car);
   if (!spec) return null;
   spec.name ??= Object.keys(carSpecs).find((k) => carSpecs[k] === spec);
   return economy.cars[spec.name];
 }
-function fuelLeft() {
-  const kind = carClass();
-  return kind ? Math.min(kind.tank, s.fuel?.[myCar.userData.look?.[1]] ?? kind.tank) : 1;
+function fuelLeft(car = myCar) {
+  const kind = carClass(car);
+  return kind ? Math.min(kind.tank, s.fuel?.[car.userData.look?.[1]] ?? kind.tank) : 1;
 }
 const outOfFuel = () => fuelLeft() <= 0;
-function setFuel(litres) {
-  (s.fuel ??= {})[myCar.userData.look[1]] = Math.max(0, Math.min(carClass().tank, litres));
+function setFuel(litres, car = myCar) {
+  (s.fuel ??= {})[car.userData.look[1]] = Math.max(0, Math.min(carClass(car).tank, litres));
+}
+function fuelUsed(spec, load, dt, scale = 1) {
+  // A petrol engine drinks about a third of a litre per kilowatt-hour, a diesel a quarter less.
+  return dt * scale * (0.0003 + spec.power * load * 0.000094) * (spec.diesel ? 0.75 : 1);
 }
 function fuelTick(dt) {
   if (!s.car || craft || !carSpec()) return;
@@ -2436,9 +2454,8 @@ function fuelTick(dt) {
     if (route.length) route = [];
     return;
   }
-  // A petrol engine drinks about a third of a litre per kilowatt-hour, a diesel a quarter less.
   const load = route.length ? 0.18 : Math.abs(telemetry.throttle) * motor.rev;
-  const left = before - dt * economy.burn * (0.0003 + spec.power * load * 0.000094) * (spec.diesel ? 0.75 : 1);
+  const left = before - fuelUsed(spec, load, dt, economy.burn);
   setFuel(left);
   const low = carClass().tank * 0.12;
   if (left <= 0) {
@@ -11614,7 +11631,7 @@ function carHeight(dt) {
 }
 // Two combustion pulses per revolution. The first oscillator supplies the
 // exhaust thump, the second the sharp injector clatter, the third the crank.
-function dieselSound(rpm, exhaust) {
+function dieselSound(rpm, exhaust, pull = dieselThrottle() && !motor.change) {
   const now = audioCtx.currentTime;
   if (!engine.diesel) {
     const real = new Float32Array(33), imag = new Float32Array(33);
@@ -11628,7 +11645,7 @@ function dieselSound(rpm, exhaust) {
     engine.notes[2][0].type = "sine";
     engine.diesel = true;
   }
-  const load = dieselThrottle() && !motor.change ? 0.9 : 0;
+  const load = pull ? 0.9 : 0;
   const firing = rpm / 30;
   for (const [i, ratio] of [1, 2, 0.5].entries())
     engine.notes[i][0].frequency.setTargetAtTime(firing * ratio, now, 0.075);
@@ -11704,9 +11721,11 @@ function makeExhaustFlash() {
   }
   return flame;
 }
-function engineSound() {
-  const scooter = ridingScooter();
-  if ((!s.car && !scooter && !craft?.tone) || roadEngineCutoff()) {
+function engineSound(view) {
+  const onRealMap=view!==undefined;
+  const scooter=onRealMap?null:ridingScooter(), vehicle=onRealMap?view?.car:myCar;
+  const airframe=onRealMap?null:craft;
+  if (onRealMap ? !vehicle||view.cutoff : ((!s.car && !scooter && !craft?.tone) || roadEngineCutoff())) {
     engine?.gain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.08);
     return;
   }
@@ -11727,21 +11746,21 @@ function engineSound() {
       filter.connect(gain).connect(audioGroups.engine);
       engine = { gain, filter, notes };
     }
-    const spec = !craft && !scooter && carSpec();
-    const rpm = craft ? 0 : roadRevs(scooter, spec);
-    const exhaust = spec ? partLevel("exhaust") : 0;
-    if (spec && myCar.userData.kit?.diesel) return dieselSound(rpm, exhaust);
+    const spec=onRealMap?view.spec:!craft&&!scooter&&carSpec();
+    const rpm=onRealMap?view.rpm:craft?0:roadRevs(scooter,spec);
+    const exhaust=spec?(onRealMap?buildOf(vehicle)?.exhaust||0:partLevel("exhaust")):0;
+    if(spec&&vehicle.userData.kit?.diesel)return dieselSound(rpm,exhaust,onRealMap?view.pull:undefined);
     if (engine.diesel) {
       for (const [o] of engine.notes) o.type = "sawtooth";
       engine.filter.frequency.cancelScheduledValues(audioCtx.currentTime);
       engine.diesel = false;
     }
     // The note climbs with the revs and drops on each gear change. Motorcycles have five simple gears.
-    const rev = craft ? 0.15 + craft.throttle * 0.85 : spec ? rpm / 6600 : rpm;
+    const rev = airframe ? 0.15 + airframe.throttle * 0.85 : spec ? rpm / 6600 : rpm;
     for (const [o, k] of engine.notes)
-      o.frequency.setTargetAtTime((scooter ? 85 + scooter.accel + rev * 175 : (52 + rev * 120) * (craft?.tone || myCar.userData.kit?.tone || 1)) * k, audioCtx.currentTime, 0.05);
+      o.frequency.setTargetAtTime((scooter ? 85 + scooter.accel + rev * 175 : (52 + rev * 120) * (view?.tone || airframe?.tone || vehicle.userData.kit?.tone || 1)) * k, audioCtx.currentTime, 0.05);
     engine.filter.frequency.value = (260 + rev * 900) * (exhaust ? 1.24 : 1);
-    engine.gain.gain.setTargetAtTime(s.car && outOfFuel() ? 0 : (0.018 + rev * 0.022) * (exhaust ? 1.65 : 1), audioCtx.currentTime, 0.1);
+    engine.gain.gain.setTargetAtTime(!onRealMap && s.car && outOfFuel() ? 0 : (0.018 + rev * 0.022) * (exhaust ? 1.65 : 1), audioCtx.currentTime, 0.1);
   } catch {}
 }
 function settleBody(car) {
@@ -12437,9 +12456,9 @@ function getSurfaceAt(x, z, out = surfaceHere) {
   out.loose = gravel;
   return out;
 }
-function changeGear(q, speed, gas, dt) {
-  const speeds = gearSpeeds(q);
-  if (motor.car !== myCar) Object.assign(motor, { gear: 0, rev: 0, pedal: 0, change: 0, car: myCar });
+function changeGear(q, velocity, gas, dt, {car,motor,tuning}) {
+  const speed = Math.abs(velocity), speeds = gearSpeeds(q);
+  if (motor.car !== car) Object.assign(motor, { gear: 0, rev: 0, pedal: 0, change: 0, car });
   motor.change = Math.max(0, motor.change - dt);
   while (motor.gear > 0 && speed < speeds[motor.gear - 1] * (gas > 0 ? 0.72 : 0.5)) motor.gear--;
   if (!motor.change && motor.gear < speeds.length - 1 && speed > speeds[motor.gear] * (gas > 0 ? 0.96 : 0.8)) {
@@ -12453,10 +12472,11 @@ function changeGear(q, speed, gas, dt) {
 }
 const driveline = 740; // Watts per kW that reach the road.
 const carPush = { drive: 0, brakes: 0, drag: 0 };
-function pedalForces(q, gas, handbrake, changing, ground, dt) {
+function pedalForces(q, velocity, gas, changing, dt, state) {
+  const {handbrake,ground,motor,tuning,carPush,health}=state;
   // Accelerations along the car in m/s²: from the engine, from the brakes, and from everything that only slows down.
   const speed = Math.abs(velocity), way = Math.sign(velocity);
-  changeGear(q, speed, changing || handbrake ? 0 : gas, dt);
+  changeGear(q, velocity, changing || handbrake ? 0 : gas, dt, state);
   carPush.drag = way * (ground.slow + (q.drag * speed * speed) / tuning.mass);
   carPush.drive = 0;
   carPush.brakes = changing ? way * (27.78 ** 2 / 2 / q.stop) * tuning.brake * ground.grip : 0;
@@ -12464,7 +12484,6 @@ function pedalForces(q, gas, handbrake, changing, ground, dt) {
   if (gas > 0) {
     const end = q.speeds[motor.gear], ratio = speed / end;
     const rev = Math.max(0.22, Math.min(1, ratio));
-    const health = 1 - carDamage() * 0.007;
     // Softer limiter: the pull fades over the last three per cent of the revs.
     const limit = 1 - smooth(1, 1.03, ratio);
     // The governor tapers upgraded torque before the car's speed limit.
@@ -12475,10 +12494,11 @@ function pedalForces(q, gas, handbrake, changing, ground, dt) {
 }
 // Sideways force of a tyre: grows with the slip angle, peaks near nine degrees and then fades a little.
 const tyre = (slip) => Math.sin(1.4 * Math.atan(13 * slip));
-function driveFourWheels(q, turn, gas, dt) {
-  if (velocity * gas >= 0 && outOfFuel()) gas = 0; // The brakes still work with an empty tank.
-  const kit = myCar.userData.kit, base = kit?.base || 2.7, handbrake = !!keys[" "], ground = getSurfaceAt(s.x, s.y);
-  fitParts();
+function integrateFourWheels(q, turn, gas, dt, state) {
+  const {car,ground,tuning,ride,handbrake,carPush}=state;
+  let {velocity,yaw,steerNow}=state;
+  if (velocity * gas >= 0 && state.empty) gas = 0; // The brakes still work with an empty tank.
+  const kit = car.userData.kit, base = kit?.base || 2.7;
   // All-terrain tyres bite better on loose ground.
   const grip = ground.grip * (1 + ((kit?.grip || 1) - 1) * ground.loose);
   // Distances from the centre of mass to the front and rear axle.
@@ -12488,12 +12508,12 @@ function driveFourWheels(q, turn, gas, dt) {
   const steps = Math.max(1, Math.ceil(dt * 120 - 1e-6)), h = dt / steps;
   for (let i = 0; i < steps; i++) {
     const speed = Math.abs(velocity), way = Math.sign(velocity), changing = velocity * gas < 0;
-    pedalForces(q, gas, handbrake, changing, ground, h);
+    pedalForces(q, velocity, gas, changing, h, state);
     // Weight moves back under power and forward under braking. In a bend the inner tyres lift and the axle loses some grip.
     const shift = Math.max(-0.16, Math.min(0.16, (ride.push / 9.81) * high)), lateral = Math.min(1.2, Math.abs(velocity * ride.spin) / 9.81);
     const holdFront = mu * 9.81 * (q.front - shift) * (1 - (q.drive === "f" ? 0.13 : 0.11) * lateral),
       // A hard turn under power lets a driven rear axle break grip on snow. Feed it in above parking speed.
-      driftMode = gas > 0 && turn && (keys.shift || buildOf(myCar)?.diff),
+      driftMode = gas > 0 && turn && state.drift,
       snowTurn = snowNow[0] && gas > 0 && turn ? rear : 0,
       powerSlide = snowTurn * smooth(2.5, 6, speed) * smooth(0.35, 0.8, Math.abs(steerNow)),
       drifting = driftMode || powerSlide > 0.15,
@@ -12569,6 +12589,15 @@ function driveFourWheels(q, turn, gas, dt) {
   }
   if ((!gas || handbrake) && Math.abs(velocity) < 0.08) velocity = 0;
   if (!velocity && Math.abs(ride.side) < 0.3) ride.side = ride.spin = 0;
+  Object.assign(state,{velocity,yaw,steerNow,gas});
+}
+function driveFourWheels(q, turn, gas, dt) {
+  const handbrake=!!keys[" "],ground=getSurfaceAt(s.x,s.y);
+  fitParts();
+  const state={car:myCar,ground,tuning,ride,handbrake,carPush,motor,velocity,yaw,steerNow,
+    health:1-carDamage()*.007,empty:outOfFuel(),drift:keys.shift||buildOf(myCar)?.diff};
+  integrateFourWheels(q,turn,gas,dt,state);
+  ({velocity,yaw,steerNow,gas}=state);
   const changing = velocity * gas < 0;
   telemetry.speed = Math.hypot(velocity, ride.side) * 3.6;
   telemetry.rpm = motorRevs();
@@ -16118,9 +16147,12 @@ function clearPolice() {
     cop.car.visible = false;
   }
 }
+function policeFine(level) {
+  return economy.fines[Math.min(level, economy.fines.length) - 1] || 0;
+}
 function busted() {
   const patrol = cops.filter((c) => c.on).sort((a, b) => dist(a.x, a.z) - dist(b.x, b.z))[0];
-  const level = Math.ceil(stars), fine = economy.fines[Math.min(level, economy.fines.length) - 1] || 0;
+  const level = Math.ceil(stars), fine = policeFine(level);
   s.money -= fine;
   clearPolice();
   // Keep the current job, vehicle and remaining time. Paying is not an escape.
@@ -16306,6 +16338,19 @@ function startDrive(plan, kind) {
     drive.left = drive.limit = Math.round(drive.left * Math.max(1, dist(...b) / Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1]))));
   }
 }
+function rewardStory(plan) {
+  s.money += plan.pay;
+  s.story++;
+  s.checkpoint = 0;
+  s.realOpening = null;
+  s.realPhoto = 0;
+  s.realKopu = null;
+  s.realTrial = null;
+  s.realWrongKey = null;
+  s.realFerry = null;
+  community.story(plan.title);
+  sagaStep(true);
+}
 function nextStep() {
   drive.step++;
   drive.work = 0;
@@ -16324,14 +16369,12 @@ function nextStep() {
   if (drive.step === drive.steps.length) {
     if (drive.kind === "trial") return finishTrial();
     const note = jobPay();
-    s.money += drive.pay;
-    if (drive.kind === "story") {
-      s.story++;
-      s.checkpoint = 0;
-      community.story(drive.title);
-      sagaStep(true);
+    if (drive.kind === "story") rewardStory(drive);
+    else {
+      s.money += drive.pay;
+      s.jobs++;
+      community.job(drive.title);
     }
-    else { s.jobs++; community.job(drive.title); }
     banner = { top: drive.title + " tehtud", low: "+" + drive.pay + " €" + note, until: clock + 5 };
     drive = null;
     gps = null;
@@ -16665,6 +16708,13 @@ function driveSave(g) {
     explored: savedExploration(g.explored),
     spots: Array.isArray(g.spots) ? g.spots.filter((i) => sights[i]) : [],
     story: savedStory(g.story), checkpoint: count(g.checkpoint, 0, 99), ending: count(g.ending, 0, 2),
+    realOpening: savedRealOpening(g.realOpening, g.story),
+    realPhoto: savedRealPhoto(g.realPhoto, g.story),
+    realKopu: savedRealKopu(g.realKopu, g.story),
+    realTrial: savedRealTrial(g.realTrial, g.story),
+    realWrongKey: savedRealWrongKey(g.realWrongKey, g.story),
+    realFerry: savedRealFerry(g.realFerry, g.story),
+    realTaxi: savedRealTaxi(g.realTaxi),
     jobs: count(g.jobs, 0, 1e6),
     trials: savedTrials(g.trials), jumps: savedJumps(g.jumps),
     ...forageSave(g),
@@ -19206,15 +19256,15 @@ function savedBuilds(data) {
 }
 const buildOf = (car) => s.builds?.[car.userData.look?.[1]];
 const partLevel = (id) => (id === "engine" ? s.tune : buildOf(myCar)?.[id]) || 0;
-function fitParts(b = buildOf(myCar) || {}, engine = s.tune || 0) {
+function fitParts(b = buildOf(myCar) || {}, engine = s.tune || 0, parts = tuning) {
   // Read by driveFourWheels before every step.
   // Each level adds 10% to the previous level's power.
-  tuning.power = 1.1 ** Math.max(0, Math.min(4, engine));
-  tuning.shift = 0.2 - 0.07 * (b.gearbox || 0);
-  tuning.grip = 1 + 0.035 * (b.tyres || 0) + 0.01 * (b.springs || 0);
-  tuning.brake = 1 + 0.07 * (b.brakes || 0);
-  tuning.mass = 1 - 0.035 * (b.weight || 0);
-  tuning.soft = 1 - 0.17 * (b.springs || 0);
+  parts.power = 1.1 ** Math.max(0, Math.min(4, engine));
+  parts.shift = 0.2 - 0.07 * (b.gearbox || 0);
+  parts.grip = 1 + 0.035 * (b.tyres || 0) + 0.01 * (b.springs || 0);
+  parts.brake = 1 + 0.07 * (b.brakes || 0);
+  parts.mass = 1 - 0.035 * (b.weight || 0);
+  parts.soft = 1 - 0.17 * (b.springs || 0);
 }
 const darkGlass = [];
 function dressCar(car, build = {}) {
@@ -20706,7 +20756,7 @@ const realFacades = {"wood":[[-0.715,0.04,0.036,0.715,0.04,0.036,0.715,1.66,0.03
 
 // Coordinates are east and south in metres. Polygon holes stay open for courtyards.
 // The square's individually modelled buildings still use these collision outlines.
-function buildRealBuildings(root, T, features, roofMeshes) {
+function buildRealBuildings(root, T, features, roofMeshes, heightAt=()=>0) {
   const special = new Set([215390004,1123673924,1124458195,1123423126,215388991,249448393,31299699,251781723,1304839791,709025969,213321292,211207815,213318718]);
   const cells = new Map(), visible = new Map(), size = 240;
   const key = (i,j) => i*4096+j;
@@ -20718,7 +20768,7 @@ function buildRealBuildings(root, T, features, roofMeshes) {
       left=Math.min(left,ring[i]);right=Math.max(right,ring[i]);
       top=Math.min(top,ring[i+1]);bottom=Math.max(bottom,ring[i+1]);
     }
-    const house={feature,left,right,top,bottom};
+    const house={feature,left,right,top,bottom,base:heightAt((left+right)/2,(top+bottom)/2)};
     for(let i=cell(left-2);i<=cell(right+2);i++) for(let j=cell(top-2);j<=cell(bottom+2);j++){
       const id=key(i,j);
       if(!cells.has(id)) cells.set(id,[]);
@@ -20865,7 +20915,10 @@ function buildRealBuildings(root, T, features, roofMeshes) {
         for(let i=0,j=path.length-2;i<path.length;j=i,i+=2){
           const x=path[j],z=path[j+1],a=path[i],b=path[i+1];
           const w=Math.hypot(a-x,b-z);
-          sides.push(x,0,z,a,0,b,a,eave,b,x,0,z,a,eave,b,x,eave,z);
+          const mid=heightAt((x+a)/2,(z+b)/2);
+          const groundA=Math.min(h.base,mid,heightAt(x,z))-.18, groundB=Math.min(h.base,mid,heightAt(a,b))-.18;
+          const top=h.base+eave;
+          sides.push(x,groundA,z,a,groundB,b,a,top,b,x,groundA,z,a,top,b,x,top,z);
           const range=w<2||small||width*depth>2000?0:Math.round(w/3.7);
           const bay=range&&path===outer&&i===front?Math.floor(range/2):-1;
           doors.push(bay,bay,bay,bay,bay,bay);
@@ -20882,14 +20935,14 @@ function buildRealBuildings(root, T, features, roofMeshes) {
           const c=tri[i]===2?brick:tri[i]===1?roof:wall;
           for(let n=1;n<4;n++){
             const t=tri[i+n]*3;
-            caps.push(origin[0]+pos[t],pos[t+1],origin[1]+pos[t+2]);
+            caps.push(origin[0]+pos[t],h.base+pos[t+1],origin[1]+pos[t+2]);
             tile.push(c.r,c.g,c.b);
           }
         }
       }else{
         const triangles=T.ShapeUtils.triangulateShape(points[0],points.slice(1)), flat=points.flat();
         for(const tri of triangles)for(const n of tri){
-          caps.push(flat[n].x,height,flat[n].y);
+          caps.push(flat[n].x,h.base+height,flat[n].y);
           tile.push(roof.r,roof.g,roof.b);
         }
       }
@@ -20952,7 +21005,7 @@ function buildRealBuildings(root, T, features, roofMeshes) {
             if(cost>budget)continue;
             budget-=cost;
           }
-          pose.position.set(a,door?.03:(level+.245)*storey,c);
+          pose.position.set(a,h.base+(door?.03:(level+.245)*storey),c);
           pose.scale.set(Math.min(1.35,w/bays*.34),door?Math.min(1,storey/2.6):storey*.34,1);
           pose.updateMatrix();
           part.setMatrixAt(part.count++,pose.matrix);
@@ -21029,11 +21082,12 @@ function buildRealBuildings(root, T, features, roofMeshes) {
 
 // The two iron lighthouses have point locations instead of building polygons.
 // Keep the original Kõpu footprint for collision with its stone buttresses.
-function realBeacons(root,T,names) {
+function realBeacons(root,T,names,heightAt=()=>0) {
   function tower(name,x,z,height,r,stone=false) {
     names[name]=[x,z];
     const group=new T.Group(), red=0xb6372b, white=0xf5f2e7, dark=0x293941;
-    group.position.set(x,0,z);
+    group.name=name;
+    group.position.set(x,heightAt(x,z),z);
     root.add(group);
     const ristna=name.startsWith("Ristna"), base=height-7;
     const wall=ristna?red:white;
@@ -21049,12 +21103,16 @@ function realBeacons(root,T,names) {
     }
     if(stone){
       group.rotation.y=-.073;
-      put(new T.BoxGeometry(10.3,base,10.3),white,base/2);
+      const foot=Math.min(...[-1,1].flatMap(a=>[-1,1].map(b=>heightAt(x+a*8,z+b*8))));
+      const foundation=Math.max(.22,group.position.y-foot+.18);
+      put(new T.BoxGeometry(10.3,base+foundation,10.3),white,(base-foundation)/2);
       for(let i=0;i<4;i++){
         const yaw=i*Math.PI/2;
         const brace=new T.BoxGeometry(i===0?7:5,21,5);
         for(let j=0;j<brace.attributes.position.count;j++){
-          if(brace.attributes.position.getY(j)>0)brace.attributes.position.setZ(j,-2.5);
+          const coords=brace.attributes.position;
+          if(coords.getY(j)>0)coords.setZ(j,-2.5);
+          else coords.setY(j,coords.getY(j)-foundation);
         }
         brace.computeVertexNormals();
         put(brace,white,10.5,7.53,yaw);
@@ -21089,9 +21147,219 @@ function realBeacons(root,T,names) {
   tower("Tahkuna tuletorn",-9241.56,-10460.55,45.2,4.475);
 }
 
+// Stream a continuous, measured ground surface in the same east/south
+// metre grid as the roads. Tile textures keep the vector shoreline and
+// land use boundaries at a finer scale than the height mesh.
+const realTerrainStep=20;
+
+// Keep overlays in a single terrain plane per triangle. Long strips that
+// cut across a grid diagonal otherwise disappear on convex slopes.
+function onRealTerrain(points,emit) {
+  const step=realTerrainStep;
+  function clip(input,distance) {
+    if(!input.length)return input;
+    const out=[];
+    let a=input.at(-1), da=distance(a);
+    for(const b of input){
+      const db=distance(b);
+      if((da<0)!==(db<0)){
+        const t=da/(da-db);
+        out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);
+      }
+      if(db>=0)out.push(b);
+      a=b;da=db;
+    }
+    return out;
+  }
+  let x0=Infinity,z0=Infinity,x1=-Infinity,z1=-Infinity;
+  for(const [x,z] of points){
+    x0=Math.min(x,x0);x1=Math.max(x,x1);
+    z0=Math.min(z,z0);z1=Math.max(z,z1);
+  }
+  for(let x=Math.floor(x0/step)*step;x<=x1;x+=step){
+    const column=clip(clip(points,p=>p[0]-x),p=>x+step-p[0]);
+    for(let z=Math.floor(z0/step)*step;z<=z1;z+=step){
+      const cell=clip(clip(column,p=>p[1]-z),p=>z+step-p[1]);
+      if(cell.length<3)continue;
+      const diagonal=p=>x+z+step-p[0]-p[1];
+      for(const half of [clip(cell,diagonal),clip(cell,p=>-diagonal(p))]){
+        if(half.length<3)continue;
+        // A strip exactly on an edge can leave a zero-area polygon.
+        let area=0;
+        const [u,v]=half[0];
+        for(let i=1;i+1<half.length;i++){
+          area+=(half[i][0]-u)*(half[i+1][1]-v)-(half[i][1]-v)*(half[i+1][0]-u);
+        }
+        if(Math.abs(area)>1e-6)emit(half);
+      }
+    }
+  }
+}
+
+function buildRealTerrain(root, T, elevation, land, water, areas, palette) {
+  const size = 320, step = realTerrainStep, intervals = size / step, pixels = 192;
+  const cells = new Map(), active = new Map(), group = new T.Group();
+  group.name = "Hiiumaa 1:1 · maapind";
+  root.add(group);
+  const key = (i,j) => i * 65536 + j;
+  const turf = photoTexture(turfPhoto);
+  const material = new T.MeshLambertMaterial({alphaTest:.47, map:turf});
+
+  material.onBeforeCompile = shader => {
+    shader.uniforms.turf = {value:turf};
+    shader.vertexShader = "varying vec2 terrainXZ;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>", "#include <begin_vertex>\n terrainXZ=position.xz;");
+    shader.fragmentShader = "uniform sampler2D turf;\nvarying vec2 terrainXZ;\n" + shader.fragmentShader.replace(
+      "#include <map_fragment>", `#include <map_fragment>
+      if(diffuseColor.g>diffuseColor.r*1.12 && diffuseColor.g>diffuseColor.b*1.3) {
+        vec3 grass=texture2D(turf,terrainXZ*.39).rgb;
+        float turfTone=texture2D(turf,mat2(.8,.6,-.6,.8)*terrainXZ*.068).g;
+        diffuseColor.rgb*=clamp((grass+.12)*(.85+1.6*turfTone),.34,1.46);
+      }`);
+  };
+
+  function index(polygons, color, base) {
+    for (const polygon of polygons) {
+      const path = new Path2D();
+      let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
+      for (const ring of polygon) {
+        if (ring.length<6) continue;
+        path.moveTo(ring[0],ring[1]);
+        for(let i=0;i<ring.length;i+=2){
+          const x=ring[i],z=ring[i+1];
+          if(i)path.lineTo(x,z);
+          left=Math.min(left,x);right=Math.max(right,x);
+          top=Math.min(top,z);bottom=Math.max(bottom,z);
+        }
+        path.closePath();
+      }
+      const feature={path,color,base};
+      for(let i=Math.floor(left/size);i<=Math.floor(right/size);i++){
+        for(let j=Math.floor(top/size);j<=Math.floor(bottom/size);j++){
+          const id=key(i,j);
+          if(!cells.has(id))cells.set(id,[]);
+          cells.get(id).push(feature);
+        }
+      }
+    }
+  }
+  index(land,"#85a559",true);
+  for(const [kind,color] of Object.entries(palette)){
+    if(areas[kind])index(areas[kind],"#"+color.toString(16).padStart(6,"0"),false);
+  }
+  index(water,"#4a92a2",false);
+
+  // The collision and camera sample the same triangles that are rendered.
+  const sample=(x,z)=>Math.max(0,elevation.at(x,z)??0);
+  function height(x,z){
+    const u=Math.floor(x/step)*step, v=Math.floor(z/step)*step;
+    const a=(x-u)/step,b=(z-v)/step;
+    const side=sample(u+step,v)*a+sample(u,v+step)*b;
+    if(a+b<=1)return sample(u,v)*(1-a-b)+side;
+    return sample(u+step,v+step)*(a+b-1)+sample(u+step,v)*(1-b)+sample(u,v+step)*(1-a);
+  }
+
+  function build(i,j,features){
+    if(!features?.some(f=>f.base))return null;
+    const left=i*size,top=j*size;
+    const canvas=document.createElement("canvas");
+    canvas.width=canvas.height=pixels;
+    const g=canvas.getContext("2d");
+    g.setTransform(pixels/size,0,0,pixels/size,-i*pixels,-j*pixels);
+    for(const f of features){
+      g.globalCompositeOperation=f.base?"source-over":"source-atop";
+      g.fillStyle=f.color;
+      g.fill(f.path,"evenodd");
+    }
+    const texture=new T.CanvasTexture(canvas);
+    texture.colorSpace=T.SRGBColorSpace;
+    texture.anisotropy=4;
+    const mat=material.clone();
+    mat.map=texture;
+    mat.onBeforeCompile=material.onBeforeCompile;
+    mat.customProgramCacheKey=material.customProgramCacheKey;
+    const positions=[], normals=[], uv=[], indices=[], stride=intervals+1;
+    for(let b=0;b<=intervals;b++){
+      for(let a=0;a<=intervals;a++){
+        const x=left+a*step,z=top+b*step;
+        positions.push(x,sample(x,z),z);
+        const nx=sample(x-step,z)-sample(x+step,z), nz=sample(x,z-step)-sample(x,z+step);
+        const n=Math.hypot(nx,2*step,nz);
+        normals.push(nx/n,2*step/n,nz/n);
+        uv.push(a/intervals,1-b/intervals);
+        if(a<intervals && b<intervals){
+          const v=b*stride+a;
+          indices.push(v,v+stride,v+1,v+1,v+stride,v+stride+1);
+        }
+      }
+    }
+    const geometry=new T.BufferGeometry();
+    geometry.setAttribute("position",new T.Float32BufferAttribute(positions,3));
+    geometry.setAttribute("normal",new T.Float32BufferAttribute(normals,3));
+    geometry.setAttribute("uv",new T.Float32BufferAttribute(uv,2));
+    geometry.setIndex(indices);
+    const mesh=new T.Mesh(geometry,mat);
+    mesh.receiveShadow=true;
+    group.add(mesh);
+    return mesh;
+  }
+  function forget(mesh){
+    group.remove(mesh);
+    mesh.material.map.dispose();
+    mesh.material.dispose();
+    mesh.geometry.dispose();
+  }
+  let lastI,lastJ;
+  function update(x,z){
+    const i=Math.floor(x/size),j=Math.floor(z/size);
+    if(i===lastI && j===lastJ)return;
+    lastI=i;lastJ=j;
+    for(const [id,{a,b,mesh}] of active){
+      if(Math.abs(a-i)<=5 && Math.abs(b-j)<=5)continue;
+      if(mesh)forget(mesh);
+      active.delete(id);
+    }
+    for(let a=i-5;a<=i+5;a++)for(let b=j-5;b<=j+5;b++){
+      if(Math.hypot(a-i,b-j)>5.5)continue;
+      const id=key(a,b);
+      if(!active.has(id))active.set(id,{a,b,mesh:build(a,b,cells.get(id))});
+    }
+  }
+  function dispose(){
+    for(const {mesh} of active.values())if(mesh)forget(mesh);
+    active.clear();
+    material.dispose();
+    root.remove(group);
+  }
+  return {height,update,dispose};
+}
+
+function cloneRealCar(source){
+  const nodes=new Map();
+  const clone=openingClone(source,nodes);
+  const {kit,look,size,wheels}=source.userData;
+  Object.assign(clone.userData,{kit,look,size,wheels:(wheels||[]).flatMap(({wheel,steer})=>{
+    const mesh=nodes.get(wheel);
+    return mesh?[{wheel:mesh,steer:nodes.get(steer)}]:[];
+  })});
+  return clone;
+}
+
+function groundRealCar(car,x,z,u,v,heightAt,clearance){
+  const kit=car.userData.kit, axle=(kit?.base||2.6)/2, halfTrack=(kit?.W||.915)*.82;
+  const front=heightAt(x+u*axle,z+v*axle), rear=heightAt(x-u*axle,z-v*axle);
+  const left=heightAt(x+v*halfTrack,z-u*halfTrack), right=heightAt(x-v*halfTrack,z+u*halfTrack);
+  car.position.set(x,Math.max(heightAt(x,z),(front+rear)/2)+clearance,z);
+  car.rotation.order="YXZ";
+  car.rotation.x=Math.atan2(front-rear,2*axle);
+  car.rotation.z=Math.atan2(right-left,2*halfTrack);
+}
+
 // Coordinates are metres east and south of Keskväljak. A polygon contains its
 // outside ring followed by any holes. Roads start with the highway type.
-function buildRealRoads(group, T, roads, water, land, areas={}) {
+function buildRealRoads(group, T, roads, water, land, areas={}, elevation=null) {
+  let terrain;
+  const heightAt=(x,z)=>terrain?.height(x,z)??0;
   const size = 320, chunks = new Map(), active = new Map(), ground = new T.Group();
   group.add(ground);
 
@@ -21135,16 +21403,17 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
   }
   // Keep the paint above asphalt and shoulders even at a grazing camera angle.
   material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>",
-      "#include <project_vertex>\n gl_Position.z -= position.y * 0.00004 * gl_Position.w;");
+    shader.vertexShader = "attribute float paintHeight;\n" + shader.vertexShader.replace("#include <project_vertex>",
+      "#include <project_vertex>\n gl_Position.z -= paintHeight * 0.00004 * gl_Position.w;");
   };
   const colours = new Map();
-  function batch() {
-    const xyz = [], rgb = [], uv = [], indices = [];
+  function batch(drape=false) {
+    const xyz = [], rgb = [], uv = [], paintHeight = [], indices = [];
     function point(x, y, z, tint) {
       if (!colours.has(tint)) colours.set(tint, new T.Color(tint));
       const c = colours.get(tint);
-      xyz.push(x, y, z);
+      xyz.push(x, y + (drape?heightAt(x,z):0), z);
+      paintHeight.push(y);
       rgb.push(c.r, c.g, c.b);
       uv.push(x / 8, z / 8);
     }
@@ -21153,6 +21422,7 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
       geometry.setAttribute("position", new T.Float32BufferAttribute(xyz, 3));
       geometry.setAttribute("color", new T.Float32BufferAttribute(rgb, 3));
       geometry.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+      geometry.setAttribute("paintHeight", new T.Float32BufferAttribute(paintHeight, 1));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
       const mesh = new T.Mesh(geometry, material);
@@ -21186,7 +21456,7 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
           }
         }
       }
-      if (!rings.length) continue;
+      if (!rings.length || terrain) continue;
       const base = buf.count(), triangles = T.ShapeUtils.triangulateShape(rings[0], rings.slice(1));
       for (const ring of rings) for (const p of ring) buf.point(p.x, y, p.y, tint);
       // A positive winding in the x,z plane points down in Three.js.
@@ -21240,13 +21510,16 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
     }
   }
   ocean.material=waves;
-  surfaces(land, coast, 0, 0x85a559,-29);
   const palette={industrial:0x989893,commercial:0xb6b3a5,farmland:0xb4b36e,meadow:0x9ca960,
     grassland:0x9bad65,scrub:0x68894c,allotments:0x879353,park:0x709a58,cemetery:0x65894b,
     village_green:0x859e56,grass:0x94ae60,pitch:0x60915a,beach:0xe6d7ae,sand:0xd9c699};
-  let order=-28;
-  for(const [kind,tint] of Object.entries(palette)){
-    if(areas[kind])surfaces(areas[kind],null,0,tint,order++);
+  if(elevation)terrain=buildRealTerrain(group,T,elevation,land,water,areas,palette);
+  surfaces(land, coast, 0, 0x85a559,-29);
+  if(!terrain){
+    let order=-28;
+    for(const [kind,tint] of Object.entries(palette)){
+      if(areas[kind])surfaces(areas[kind],null,0,tint,order++);
+    }
   }
   surfaces(water, lakes, .015, 0x4a92a2,-1);
 
@@ -21299,8 +21572,8 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
       }
     }
   }
-  function lineAt(x,z,radius) {
-    let stream = false;
+  function lineAt(x,z,radius,surface=false) {
+    let stream = false, loose = null;
     const right = Math.floor((x+radius)/cell), bottom = Math.floor((z+radius)/cell);
     for (let a = Math.floor((x-radius)/cell); a <= right; a++) {
       for (let b = Math.floor((z-radius)/cell); b <= bottom; b++) {
@@ -21310,12 +21583,18 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
           const dx = x-p.x, dz = z-p.z, t = Math.max(0, Math.min(p.len, dx*p.u + dz*p.v));
           const ex = dx-t*p.u, ez = dz-t*p.v, width = p.radius + radius;
           if (ex*ex + ez*ez > width*width) continue;
-          if (!streams.has(p.kind)) return "road"; // Bridges take priority.
+          if (!streams.has(p.kind)) {
+            if(!surface)return "road"; // Bridges take priority.
+            if(p.kind==="shore")loose??="sand";
+            else if(p.kind==="track"||p.kind==="path")loose="gravel";
+            else return "asphalt";
+            continue;
+          }
           stream = true;
         }
       }
     }
-    return stream ? "water" : null;
+    return surface ? loose : stream ? "water" : null;
   }
   function nearRoad(x,z,radius = 0) {
     return lineAt(x,z,radius) === "road";
@@ -21326,26 +21605,33 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
   }
 
   function build(paths) {
-    const buf = batch();
+    const buf = batch(true);
     for (const {kind,x,z,u,v,len,offset,radius:r} of paths) {
+      function polygon(points,y,tint) {
+        function add(corners){
+          const first=buf.count();
+          for(const [east,south] of corners)buf.point(east,y,south,tint);
+          for(let n=1;n+1<corners.length;n++)buf.indices.push(first,first+n,first+n+1);
+        }
+        if(terrain)onRealTerrain(points,add);
+        else add(points);
+      }
+      function roadPoint(t,side){
+        return [x+u*t-v*side,z+v*t+u*side];
+      }
       function strip(left, right, y, tint, a = 0, b = len) {
-        const i = buf.count();
-        buf.point(x+u*a-v*left, y,z+v*a+u*left,tint);
-        buf.point(x+u*a-v*right,y,z+v*a+u*right,tint);
-        buf.point(x+u*b-v*left, y,z+v*b+u*left,tint);
-        buf.point(x+u*b-v*right,y,z+v*b+u*right,tint);
-        buf.indices.push(i,i+1,i+2,i+2,i+1,i+3);
+        polygon([roadPoint(a,left),roadPoint(a,right),roadPoint(b,right),roadPoint(b,left)],y,tint);
       }
       // Half-octagons round the ends and close the gaps on the outside of bends.
       function ribbon(w, y, tint) {
         strip(-w,w,y,tint);
         for (const sign of [-1,1]) {
-          const t = sign < 0 ? 0 : len, i = buf.count();
+          const t = sign < 0 ? 0 : len, corners=[];
           for (let j = 0; j <= 4; j++) {
             const a = t + sign*w*Math.sin(j*Math.PI/4), b = sign*w*Math.cos(j*Math.PI/4);
-            buf.point(x+u*a-v*b,y,z+v*a+u*b,tint);
+            corners.push(roadPoint(a,b));
           }
-          buf.indices.push(i,i+1,i+2,i,i+2,i+3,i,i+3,i+4);
+          polygon(corners,y,tint);
         }
       }
       if (kind === "shore") {
@@ -21380,11 +21666,14 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
         }
       }
     }
-    return buf.finish();
+    const mesh=buf.finish();
+    mesh.name="Hiiumaa 1:1 · sõiduteed";
+    return mesh;
   }
   let lastX = Infinity, lastZ = Infinity;
   function update(x,z,dt=0) {
     rippleTime.value+=dt;
+    terrain?.update(x,z);
     if (Math.hypot(x-lastX,z-lastZ) < 64) return;
     lastX = x;
     lastZ = z;
@@ -21421,6 +21710,7 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
   }
   function dispose() {
     group.remove(ground);
+    terrain?.dispose();
     for (const mesh of ground.children) mesh.geometry.dispose();
     material.dispose();
     background.dispose();
@@ -21435,7 +21725,7 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
     ground.clear();
   }
   update(0,0);
-  return {update, isWater, nearRoad, dispose};
+  return {update, isWater, nearRoad, surfaceAt:(x,z)=>lineAt(x,z,.45,true)||"grass", heightAt, dispose};
 }
 
 // The offline road extract uses metres. Route only on eligible road lines,
@@ -21639,7 +21929,7 @@ function buildRealRoutes(roads) {
 
 // Nearby cars on the metre-scale road network. They use the same car models
 // and right-hand travel as the campaign without touching its traffic state.
-function makeRealTraffic(group, graph, sources, clone = openingClone) {
+function makeRealTraffic(group, graph, sources, clone = openingClone, heightAt = () => 0) {
   const members = [], limit = 4;
   // Through roads are at least 4.7 m wide. Keep enough separation for two cars.
   const laneOffset = 1.35;
@@ -21652,7 +21942,13 @@ function makeRealTraffic(group, graph, sources, clone = openingClone) {
     });
   }
   function blocks(x,z,radius) {
-    return members.some(({car})=>Math.hypot(x-car.position.x,z-car.position.z)<radius+2);
+    return members.some(({car,width,length})=>{
+      const dx=x-car.position.x,dz=z-car.position.z;
+      const c=Math.cos(car.rotation.y), s=Math.sin(car.rotation.y);
+      const side=Math.max(0,Math.abs(dx*c-dz*s)-width);
+      const fore=Math.max(0,Math.abs(dx*s+dz*c)-length);
+      return side*side+fore*fore<radius*radius;
+    });
   }
   function spawn(x,z) {
     if (!sources.length) return;
@@ -21662,14 +21958,15 @@ function makeRealTraffic(group, graph, sources, clone = openingClone) {
       if (blocks(a,b,13)) continue;
       const total=path.reduce((sum,p,i)=>i ? sum+Math.hypot(p[0]-path[i-1][0],p[1]-path[i-1][1]) : sum,0);
       if (total < 50) continue;
-      const slot=serial++%sources.length, car=clone(sources[slot]);
+      const slot=serial++%sources.length, source=sources[slot], car=clone(source);
+      const {width,length}=vehicleFootprint(source);
       const [, ,u,v]=along(path,0);
       car.name="Hiiumaa 1:1 · liiklus";
       car.visible=true;
-      car.position.set(a,.075,b);
+      car.position.set(a,heightAt(a,b)+.075,b);
       car.rotation.set(0,-Math.atan2(u,-v),0);
       group.add(car);
-      members.push({car,path,total,at:0,speed:5,cruise:10+slot%4});
+      members.push({car,path,total,at:0,speed:5,cruise:10+slot%4,width,length});
     }
   }
   function tick(dt,x,z,playerDriving) {
@@ -21702,14 +21999,14 @@ function makeRealTraffic(group, graph, sources, clone = openingClone) {
         target=Math.min(target,Math.sqrt(9*room));
         if(ahead<=gap+.3)member.speed=0;
       }
-      yieldFor(x,z,carGap,playerDriving?2.45:1.75);
+      yieldFor(x,z,carGap,playerDriving?2.14:1.75);
       for(const other of members)if(other!==member)yieldFor(other.car.position.x,other.car.position.z,5.1,2.1);
       const delta=target-member.speed;
       member.speed+=Math.max(-8*dt,Math.min(3.2*dt,delta));
       if(dt>0)member.speed=Math.min(member.speed,clearance/dt);
       member.at=Math.min(total,at+member.speed*dt);
       const [px,pz,dirX,dirZ]=along(path,Math.min(member.at,total-.001));
-      car.position.set(px,.075,pz);
+      groundRealCar(car,px,pz,dirX,dirZ,heightAt,.075);
       const heading = -Math.atan2(dirX,-dirZ), error = heading-car.rotation.y;
       car.rotation.y+=Math.atan2(Math.sin(error),Math.cos(error))*Math.min(1,dt*9);
     }
@@ -21829,7 +22126,7 @@ function buildRealWoods(group,T,woods,buildings,roads) {
       const seed=candidate(i,j),x=i*step+offset(seed),z=j*step+offset(seed>>>16);
       if(!allowed(x,z))continue;
       const pick=random(),type=pick<.08?3:pick<.32?Math.floor(random()*3):dominant;
-      positions.push(x,0,z);
+      positions.push(x,roads.heightAt(x,z),z);
       kinds.push([11,12,10,1.7][type]*(.68+.62*random()),type,random()*40);
     }
     if(!positions.length)return {a,b};
@@ -21840,7 +22137,7 @@ function buildRealWoods(group,T,woods,buildings,roads) {
     geo.setAttribute("spot",new T.InstancedBufferAttribute(new Float32Array(positions),3));
     geo.setAttribute("kind",new T.InstancedBufferAttribute(new Float32Array(kinds),3));
     geo.instanceCount=positions.length/3;
-    geo.boundingSphere=new T.Sphere(new T.Vector3((a+.5)*size,6,(b+.5)*size),size/Math.SQRT2+12);
+    geo.boundingSphere=new T.Sphere(new T.Vector3((a+.5)*size,6,(b+.5)*size),Math.hypot(size/Math.SQRT2,100)+12);
     const mesh=new T.Mesh(geo,far);
     group.add(mesh);
     return {a,b,mesh};
@@ -21861,7 +22158,7 @@ function buildRealWoods(group,T,woods,buildings,roads) {
         const u=spot.getX(i),v=spot.getZ(i);
         if((u-x)**2+(v-z)**2>=TREE_NEAR**2)continue;
         const h=kind.getX(i),turn=kind.getZ(i),w=h*(.86+.3*(turn%1));
-        pose.position.set(u,0,v);
+        pose.position.set(u,spot.getY(i),v);
         pose.rotation.set(Math.sin(turn*5)*.035,turn,Math.sin(turn*9)*.035);
         pose.scale.set(w,h,w);
         pose.updateMatrix();
@@ -22485,13 +22782,14 @@ function detailKardla(group, T) {
 
 // The shop shells use the mapped footprints and heights. Panes, materials,
 // parking bays and the market square's three regulars are interpretations.
-function detailShops(group, T, buildings) {
+function detailShops(group, T, buildings, heightAt=()=>0) {
   const cream=0xf5f2e9, steel=0x465059, glass=0x456372, blue=0x17589b, red=0xb41f2d;
   const cube=new T.BoxGeometry(), matte=new T.MeshLambertMaterial();
-  const neighbours=[];
+  const neighbours=[], entrances=[];
   function shop(id, selver) {
     const [,height,ring]=buildings.find(b=>b[0]===id);
     const store=new T.Group(), shape=new T.Shape();
+    store.position.y=selver?heightAt(978,865):heightAt(-6,-106);
     group.add(store);
     shape.moveTo(ring[0],-ring[1]);
     for(let i=2;i<ring.length;i+=2) shape.lineTo(ring[i],-ring[i+1]);
@@ -22549,6 +22847,8 @@ function detailShops(group, T, buildings) {
         box(accent,x+side*.48,1.17,.41,.88,.12,.04);
       }
       sign("SISSEPÄÄS","#284758",x,2.84,.4,1.74,.34);
+      const at=new T.Vector3(x,0,3.55).applyMatrix4(basis);
+      entrances.push({name:selver?"Selver":"Hiiu Konsum",point:[at.x,at.z]});
     }
     function bays(x,z,n) {
       for(let i=0;i<=n;i++)box(cream,x+i*2.6,.042,z,.095,.01,4.7);
@@ -22646,7 +22946,7 @@ function detailShops(group, T, buildings) {
     }
   }
   update(0,0);
-  return {update};
+  return {update,entrances};
 }
 
 // Pier polygons, lines and coastline © OpenStreetMap contributors, ODbL 1.0.
@@ -22686,7 +22986,7 @@ function buildRealQuays(root,T,roads) {
     const pos=[],uv=[],rgb=[],index=[];
     const tint=new T.Color(type?0xc7a176:0xb5b4aa),side=new T.Color(0x564f45);
     function vertex(x,h,z,u,v,c) {
-      pos.push(x,h,z);
+      pos.push(x,h+(type?0:roads.heightAt(x,z)),z);
       uv.push(u,v);
       rgb.push(c.r,c.g,c.b);
     }
@@ -22707,7 +23007,7 @@ function buildRealQuays(root,T,roads) {
         }
         rings.push(points);
       }
-      bounds.push({left,right,top,bottom,polygon});
+      bounds.push({left,right,top,bottom,polygon,y,type});
       const c=Math.cos(angle)/2,s=Math.sin(angle)/2;
       for(const ring of rings)for(const p of ring) {
         const x=p.x-left,z=p.y-top;
@@ -22737,7 +23037,8 @@ function buildRealQuays(root,T,roads) {
     root.add(mesh);
   }
 
-  function isDeck(x,z) {
+  function deckHeight(x,z) {
+    let height=null;
     for(const b of bounds) {
       if(x<b.left||x>b.right||z<b.top||z>b.bottom)continue;
       let inside=false;
@@ -22745,15 +23046,20 @@ function buildRealQuays(root,T,roads) {
         const a=ring[j+1],v=ring[i+1];
         if((a>z)!==(v>z)&&x<ring[j]+(ring[i]-ring[j])*(z-a)/(v-a))inside=!inside;
       }
-      if(inside)return true;
+      if(inside){
+        const level=b.y+(b.type?0:roads.heightAt(x,z));
+        height=Math.max(height??-Infinity,level);
+      }
     }
-    return false;
+    return height;
   }
+  const isDeck=(x,z)=>deckHeight(x,z)!==null;
+  isDeck.heightAt=deckHeight;
   // Mark the drop at long seaward quay edges. Skip the inland ends of
   // clipped aprons, the ferry ramps and the gangways to floating pontoons.
   const posts=[],dummy=new T.Object3D();
   function mark(x,y,z,w,h,d,yaw,color){
-    dummy.position.set(x,y,z);
+    dummy.position.set(x,y+(deckHeight(x,z)??0),z);
     dummy.rotation.y=yaw;
     dummy.scale.set(w,h,d);
     dummy.updateMatrix();
@@ -22990,7 +23296,7 @@ function detailHarbours(root,T,names) {
 // Marina positions are mapped. The small craft are scenery, not a berth register.
 // Find an open patch of sea next to shore rather than assuming a port label
 // is in the water. Keep clear of the two modelled ferry terminals.
-function addMarinas(root,T,data,roads,isDeck,views,canStand) {
+function addMarinas(root,T,data,roads,isDeck,views,canStand,workingHarbours=[]) {
   const hull=new T.BufferGeometry(), xyz=[], indices=[];
   const rail=[[-3.65,-.86],[-3,-1.12],[1.9,-1.12],[3.32,-.66],[4.32,0],[3.32,.66],[1.9,1.12],[-3,1.12],[-3.65,.86]];
   for(let i=0;i<rail.length;i++){
@@ -23003,12 +23309,12 @@ function addMarinas(root,T,data,roads,isDeck,views,canStand) {
   hull.setIndex(indices);hull.computeVertexNormals();
   const deck=new T.BoxGeometry(1,1,1), mast=new T.CylinderGeometry(1,1,1,8);
   const paint=new T.MeshLambertMaterial({side:T.DoubleSide});
-  const pose=new T.Object3D(),boats=[],berths=[];
+  const pose=new T.Object3D(),boats=[],berths=[],docks=new Map();
   const afloat=(x,z)=>roads.isWater(x,z)&&!isDeck(x,z);
   for(const name of data.marinas){
     if(name.startsWith("Heltermaa")||name.startsWith("Sõru"))continue;
     const [x,z]=data.names[name];
-    let best=null,score=Infinity,number=0;
+    let best=null,bestDock=null,score=Infinity,number=0;
     for(let d=0;d<=100&&number<4;d+=8)for(let k=0;k<(d?16:1)&&number<4;k++){
       const a=k*Math.PI/8, u=x+d*Math.sin(a),v=z+d*Math.cos(a);
       if(!afloat(u,v)||berths.some(([m,n])=>(m-u)**2+(n-v)**2<105))continue;
@@ -23032,11 +23338,16 @@ function addMarinas(root,T,data,roads,isDeck,views,canStand) {
       if(!clear)continue;
       berths.push([u,v]);
       boats.push([u,v,yaw,number++]);
-      if(d+r<score){score=d+r;best=[m,n,-yaw,27];}
+      if(d+r<score){
+        score=d+r;
+        best=[m,n,-yaw,27];
+        bestDock={x:u,z:v,point:[m,n],heading:Math.atan2(u-m,n-v)};
+      }
     }
     if(best&&!views[name])views[name]=best;
+    if(bestDock&&workingHarbours.includes(name))docks.set(name,bestDock);
   }
-  if(!boats.length)return;
+  if(!boats.length)return docks;
   const white=0xeee7d6,slate=0x304355;
   const paints=[0x235378,0x942d25,0xf5ebca,0x235348];
   // One hull and two shared meshes for every visible boat.
@@ -23050,6 +23361,7 @@ function addMarinas(root,T,data,roads,isDeck,views,canStand) {
     shapes.get(geometry).push([pose.matrix.clone(),new T.Color(color)]);
   }
   for(const [x,z,a,i] of boats){
+    if([...docks.values()].some(d=>d.x===x&&d.z===z))continue;
     const c=Math.cos(a),s=Math.sin(a);
     const box=(u,y,v,w,h,d,tint)=>part(deck,x+u*c+v*s,y,z-u*s+v*c,w,h,d,tint,a);
     part(hull,x,0,z,1,1,1,paints[i],a);
@@ -23070,6 +23382,7 @@ function addMarinas(root,T,data,roads,isDeck,views,canStand) {
     items.forEach(([matrix,color],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,color);});
     root.add(mesh);
   }
+  return docks;
 }
 
 // Käina. The grounds and elevations are interpretations. The footprints come
@@ -23491,11 +23804,530 @@ function detailPosti(root,T,names,views,roads) {
     for(const [paw,f] of pet.paws)paw.rotation.x=f*.62*Math.sin(9*t);
     walker.limbs[1].fore.localToWorld(hand.set(0,-.28,0));
     pet.dog.localToWorld(collar.set(0,.62,.23));
+    root.worldToLocal(hand);root.worldToLocal(collar);
     const line=leash.geometry.attributes.position;
     line.setXYZ(0,hand.x,hand.y,hand.z);line.setXYZ(1,collar.x,collar.y,collar.z);
     line.needsUpdate=true;
   }
   return {blocked,tick};
+}
+
+// The first campaign job keeps its existing story index and reward. Only
+// its anchors and driving deadline are specific to the metre-scale world.
+const realOpeningStops = {
+  giver: [966.1, 902.93],
+  parking: [947, 927, -1.26],
+  school: [264, -90],
+};
+
+function savedRealOpening(value, story) {
+  function pose(point) {
+    return Array.isArray(point) && point.length === 3 && point.every(Number.isFinite) &&
+      Math.abs(point[0]) < 70000 && Math.abs(point[1]) < 70000;
+  }
+  if (story !== 0 || !value || ![0,1].includes(value.step) ||
+      !pose(value.at) || !pose(value.parked)) return null;
+  if (value.step === 1 && (!Number.isFinite(value.left) || value.left <= 0 || value.left > 600)) return null;
+  return {step:value.step, left:value.step ? value.left : null,
+    at:value.at.slice(), parked:value.parked.slice(), driving:value.step===1 && value.driving===true};
+}
+
+function makeRealOpeningActors(area, heightAt) {
+  const {giver, school}=realOpeningStops;
+  const plan=storyDrives[0], plate=plan.steps[0].take;
+  const original=findPlate(plate);
+  const car=original ? cloneRealCar(original) : blenderCar(0xa21823,plate,"e36");
+  car.name="Esimene ots · "+plate;
+  car.visible=false;
+  area.add(car);
+  function actor(name,look,at){
+    const rig=makeFigure(look);
+    const frame=rig.frame;
+    frame.name=name;
+    frame.position.set(at[0],heightAt(...at),at[1]);
+    frame.visible=false;
+    for(const limb of rig.limbs){
+      limb.arm.rotation.z=limb.f*.10;
+      limb.fore.rotation.x=-.19;
+    }
+    area.add(frame);
+    return frame;
+  }
+  const joonas=actor("Joonas Teller",{coat:0xad292e,legs:0x313d48,top:"shirt",hair:0x403326},giver);
+  const mari=actor("Õpetaja Mari",{coat:0x627f96,legs:0x293b4d,top:"jacket",long:true,slim:true,hair:0x714e3b},[266.8,-90.5]);
+  const ring=new T.Mesh(new T.RingGeometry(.58,.68,24),
+    new T.MeshBasicMaterial({color:0xffce68,side:T.DoubleSide}));
+  ring.rotation.x=-Math.PI/2;
+  ring.visible=false;
+  area.add(ring);
+  function update(enabled,task,x,z,driving){
+    joonas.visible=enabled&&!task&&Math.hypot(x-giver[0],z-giver[1])<155;
+    mari.visible=enabled&&task?.step===1&&Math.hypot(x-school[0],z-school[1])<155;
+    for(const person of [joonas,mari]){
+      if(person.visible)person.rotation.y=Math.atan2(x-person.position.x,z-person.position.z);
+    }
+    const target=enabled&&(task ? task.step ? school : task.parked : giver);
+    ring.visible=!!target&&Math.hypot(x-target[0],z-target[1])<160;
+    if(ring.visible)ring.position.set(target[0],heightAt(target[0],target[1])+.11,target[1]);
+    car.visible=enabled&&!!task&&!driving&&Math.hypot(x-task.parked[0],z-task.parked[1])<275;
+    if(car.visible){
+      const [a,b,heading]=task.parked;
+      car.rotation.y=-heading;
+      groundRealCar(car,a,b,Math.sin(heading),-Math.cos(heading),heightAt,.12);
+    }
+  }
+  return {car,update};
+}
+
+// Foot checkpoints on the measured museum plot and harbour approach.
+const realPhotoStops = [
+  {name:"Vello · Pikk Maja", point:[-18,-742]},
+  {name:"Pika Maja fassaad", point:[-16,-752]},
+  {name:"Kärdla sadama kai", point:[267,-1385]},
+];
+
+function savedRealPhoto(step, story) {
+  return story===1 && [1,2,3].includes(step) ? step : 0;
+}
+
+function makeRealPhotoActor(area, heightAt) {
+  const [x,z]=realPhotoStops[0].point;
+  const {frame,limbs}=makeFigure({coat:0x52636c,legs:0x333e47,top:"jacket",hair:0x8b8b7e,cap:true});
+  frame.name="Vello · Pikk Maja";
+  frame.position.set(x,heightAt(x,z),z);
+  frame.visible=false;
+  for(const limb of limbs){
+    limb.arm.rotation.z=limb.f*.10;
+    limb.fore.rotation.x=-.19;
+  }
+  area.add(frame);
+  return frame;
+}
+
+// The fictional workshop sits by a service road in Kärdla's industrial area.
+const realKopuStops = [
+  {name:"Pompsude töökoda", point:[-1170,611]},
+  {name:"Kõpu tuletorni parkla", point:[-31457,9047]},
+];
+
+function savedRealKopu(value, story) {
+  if(story!==2||!value||![0,1].includes(value.leg)||
+    !Number.isFinite(value.left)||value.left<=0||value.left>7200)return null;
+  return {leg:value.leg,left:value.left,driving:value.driving===true};
+}
+
+function realKopuDeadline(metres, minimum) {
+  // Budget for a 54 km/h average and two minutes for junctions and parking.
+  return Math.max(minimum,Math.ceil((metres/15+120)/30)*30);
+}
+
+function makeRealKopuActors(area, heightAt) {
+  function actor(name,look,x,z){
+    const {frame,limbs}=makeFigure(look);
+    frame.name=name;
+    frame.position.set(x,heightAt(x,z),z);
+    frame.visible=false;
+    for(const limb of limbs){
+      limb.arm.rotation.z=limb.f*.10;
+      limb.fore.rotation.x=-.19;
+    }
+    area.add(frame);
+    return frame;
+  }
+  const volli=actor("Volli",{coat:0x52654d,legs:0x31343b,top:"jacket",hair:0x3e3224},-1168.5,613.1);
+  const keeper=actor("Majakavaht",{coat:0x99734d,legs:0x303743,top:"jacket",hair:0x9a9488},-31461,9047);
+  const sass=actor("Sass",{coat:0x513a32,legs:0x35404c,top:"shirt",hair:0x3e3224},-1168.5,613.1);
+  function update(enabled,task,x,z,story){
+    for(const person of [volli,keeper,sass]){
+      person.visible=enabled&&(story===3?person===sass:person===volli||(person===keeper&&task?.leg===0))&&
+        Math.hypot(x-person.position.x,z-person.position.z)<140;
+      if(person.visible)person.rotation.y=Math.atan2(x-person.position.x,z-person.position.z);
+    }
+  }
+  return {update};
+}
+
+// Four ordered checkpoints from the existing Pompsud test-drive story.
+const realTrialStops = [
+  {name:"Kärdla-Nõmme metsatee", point:[-2175.7,1435.92]},
+  {name:"Kärdla-Nõmme ristmik", point:[-1381.99,933.27]},
+  {name:"Selveri juurdesõit", point:[945.43,931.28]},
+  realKopuStops[0],
+];
+
+function savedRealTrial(value, story) {
+  if(story!==3||!value||!Number.isInteger(value.leg)||
+    value.leg<0||value.leg>=4||!Number.isFinite(value.left)||value.left<=0||value.left>1200)return null;
+  return {leg:value.leg,left:value.left,driving:value.driving===true};
+}
+
+function realTrialDeadline(metres, minimum) {
+  // A 43 km/h average leaves time to slow down on the forest road.
+  return Math.max(minimum,Math.ceil((metres/12+55)/5)*5);
+}
+
+// Pursuit on the metre-scale road network, using the existing patrol vehicles.
+function makeRealPolice(area, roadGraph, heightAt, canStand) {
+  const patrols=[];
+  let elapsed=0, nextSpawn=0, unseen=0, held=0;
+  function clear(){
+    for(const patrol of patrols)area.remove(patrol.car);
+    patrols.length=0;
+    elapsed=nextSpawn=unseen=held=0;
+    sirenSound(0);
+  }
+  function spawn(x,z,level){
+    for(const path of roadGraph.nearbyTraffic([x,z],level)){
+      if(patrols.length>=level)break;
+      const [a,b]=path[0];
+      if(patrols.some(p=>Math.hypot(a-p.x,b-p.z)<38)||!canStand(a,b,1.15))continue;
+      const {car,lights}=makePatrol(patrols.length);
+      car.name="Hiiumaa 1:1 · politseipatrull";
+      const yaw=Math.atan2(path[1][0]-a,b-path[1][1]);
+      patrols.push({x:a,z:b,yaw,car,lights,speed:5,nextPlan:0});
+      area.add(car);
+    }
+  }
+  function follow(patrol,x,z,dt){
+    if(elapsed>=patrol.nextPlan||!patrol.route?.length){
+      const trip=roadGraph.find([patrol.x,patrol.z],[x,z]);
+      patrol.route=trip?.points.slice(1)||[];
+      patrol.nextPlan=elapsed+1.6;
+    }
+    const route=patrol.route;
+    while(route.length>1&&Math.hypot(route[0][0]-patrol.x,route[0][1]-patrol.z)<8)route.shift();
+    const [a,b]=route[0]||[x,z], desired=Math.atan2(a-patrol.x,patrol.z-b);
+    const gap=Math.atan2(Math.sin(desired-patrol.yaw),Math.cos(desired-patrol.yaw));
+    patrol.yaw+=Math.max(-1,Math.min(1,gap*2))*dt*2.15;
+    const distance=Math.hypot(x-patrol.x,z-patrol.z);
+    const top=distance<9?Math.max(0,(distance-3.5)*1.5):22;
+    const wanted=top*(Math.abs(gap)>1?.42:1);
+    patrol.speed+=(wanted-patrol.speed)*Math.min(1,dt*1.6);
+    const dx=Math.sin(patrol.yaw),dz=-Math.cos(patrol.yaw);
+    const frontX=patrol.x+dx*patrol.speed*dt, frontZ=patrol.z+dz*patrol.speed*dt;
+    if(canStand(frontX,frontZ,1.15)){patrol.x=frontX;patrol.z=frontZ;}
+    else{patrol.speed=0;patrol.nextPlan=0;}
+    patrol.car.visible=true;
+    patrol.car.rotation.y=-patrol.yaw;
+    groundRealCar(patrol.car,patrol.x,patrol.z,dx,dz,heightAt,.075);
+    turnWheels(patrol.car,patrol.speed*dt,gap*.38);
+    const blink=Math.floor(elapsed*7)%2;
+    patrol.lights.forEach((lamp,index)=>lamp.material.color.setRGB(.1,.24,index===blink?9:.25));
+    return distance;
+  }
+  function tick(dt,x,z,speed,level){
+    elapsed+=dt;
+    if(elapsed>=nextSpawn&&patrols.length<level){
+      spawn(x,z,level);
+      nextSpawn=elapsed+4;
+    }
+    let distance=Infinity;
+    for(const patrol of patrols)distance=Math.min(distance,follow(patrol,x,z,dt));
+    held=distance<5.5&&Math.abs(speed)<2.5?held+dt:0;
+    unseen=distance>=96?unseen+dt:0;
+    sirenSound(Math.max(0,1-distance/90));
+    if(held>3.4){clear();return "fine";}
+    if(unseen>19&&elapsed>25){clear();return "escaped";}
+    return null;
+  }
+  return {clear,tick};
+}
+
+// Rein waits by the ferry terminal access road, clear of the car lanes.
+const realWrongKeyStops = [
+  {name:"Rein · Heltermaa", point:[17289,14617]},
+  {name:"Roheline WMB · Selver", point:[947,927]},
+];
+
+function savedRealWrongKey(value, story) {
+  if(story!==4||!value||![0,1,2].includes(value.step)||
+    !Number.isFinite(value.retry)||value.retry<0||value.retry>12)return null;
+  const point=value.parked;
+  const parked=Array.isArray(point)&&point.length===3&&point.every(Number.isFinite)&&
+    Math.abs(point[0])<70000&&Math.abs(point[1])<70000 ? point.slice() : [...realWrongKeyStops[1].point,-1.26];
+  return {step:value.step,retry:value.retry,driving:value.driving===true,parked};
+}
+
+function makeRealWrongKeyActors(area,heightAt) {
+  const [x,z]=realWrongKeyStops[0].point;
+  const {frame,limbs}=makeFigure({coat:0x8c4c3f,legs:0x333e47,top:"jacket",hair:0x514539});
+  frame.name="Rein · Heltermaa";
+  frame.position.set(x+2,heightAt(x+2,z),z);
+  frame.visible=false;
+  for(const limb of limbs){
+    limb.arm.rotation.z=limb.f*.10;
+    limb.fore.rotation.x=-.19;
+  }
+  area.add(frame);
+  const plate=storyDrives[4].steps[0].take, original=findPlate(plate);
+  const car=original?cloneRealCar(original):blenderCar(0x24603e,plate,"e36");
+  car.visible=false;
+  car.name="Vale võti · "+plate;
+  area.add(car);
+  return {rein:frame,car};
+}
+
+// Use public approach roads to the beach and ferry gates on the measured map.
+const realFerryStart={name:"Leida · Sõru sadam",point:[-12920,33947]};
+const realFerryStops=[
+  {name:"Ristna lõunaranna parkla",point:[-40227.08,7999.97]},
+  {name:"Heltermaa sadama sissesõit",point:[17193.28,14713.19]},
+  {name:"Heltermaa praamikai",point:[17289,14617]},
+];
+
+function savedRealFerry(value,story){
+  if(story!==5||!value||![0,1,2].includes(value.leg)||
+    !Number.isFinite(value.left)||value.left<=0||value.left>9000)return null;
+  const retry=Number.isFinite(value.retry)?Math.min(12,Math.max(0,value.retry)):0;
+  return {leg:value.leg,left:value.left,driving:value.driving===true,retry,evaded:value.evaded===true};
+}
+
+function realFerryDeadline(metres,minimum,leg){
+  return leg===2?Math.max(minimum,Math.ceil((metres/8+20)/5)*5):realKopuDeadline(metres,minimum);
+}
+
+function makeRealFerryActor(area,heightAt){
+  const [x,z]=realFerryStart.point;
+  const {frame,limbs}=makeFigure({coat:0x375369,legs:0x343d49,top:"jacket",long:true,slim:true,hair:0x726047});
+  frame.name="Leida · Sõru sadam";
+  frame.position.set(x-1.6,heightAt(x-1.6,z),z);
+  frame.visible=false;
+  for(const limb of limbs){
+    limb.arm.rotation.z=limb.f*.10;
+    limb.fore.rotation.x=-.19;
+  }
+  area.add(frame);
+  return frame;
+}
+
+// Both maps share progress, but compact-world coordinates have a different scale.
+// Anchor a legacy position at a walkable spot near its closest known landmark.
+function realSaveLandmarks(game) {
+  const started=game.stage>0||game.story>0||game.seen?.length>1||game.gems?.length>0||game.journal?.task>0;
+  if(!started||!Number.isFinite(game.x)||!Number.isFinite(game.y))return [];
+  const anchors=[
+    "Selver", "Kärdla Põhikool", "Pompsude töökoda", "Käina",
+    "Kõpu tuletorn", "Tahkuna tuletorn", "Sõru sadam", "Heltermaa sadam",
+    "Ristna lõunaranna parkla", "Kärdla-Nõmme metsatee",
+  ];
+  return anchors.map((name,index)=>{
+    const [x,z]=places[index];
+    return {name,gap:Math.hypot(game.x-x,game.y-z)};
+  }).sort((a,b)=>a.gap-b.gap).map(row=>row.name);
+}
+
+function savedRealMapView(value){
+  if(!value||!Number.isFinite(value.x)||!Number.isFinite(value.z)||
+    Math.abs(value.x)>=70000||Math.abs(value.z)>=70000)return null;
+  const bound=(number,max,fallback)=>Number.isFinite(number)&&number>=0&&number<=max?number:fallback;
+  return {x:value.x,z:value.z,
+    angle:Number.isFinite(value.angle)?Math.atan2(Math.sin(value.angle),Math.cos(value.angle)):Math.PI,
+    zoom:bound(value.zoom,170,30),
+    focus:typeof value.focus==="string"?value.focus.slice(0,100):"Kärdla Keskväljak",
+    distance:bound(value.distance,1e9,0),
+    islandSeconds:bound(value.islandSeconds,1e10,0)};
+}
+
+// Repeatable local fares with real road distances and the existing taxi economy.
+const realTaxiStart={name:"Kärdla taksopeatus",point:[-29.58,-6.34]};
+const realTaxiStops=[
+  {name:"Kärdla Põhikool · parkla",point:[264,-90]},
+  {name:"Kärdla sadama kai",point:[267,-1385]},
+  {name:"Selver · parkla",point:[945.43,931.28]},
+];
+
+function savedRealTaxi(data){
+  if(!data||![0,1,2].includes(data.destination)||!Number.isFinite(data.metres)||
+    data.metres<=0||data.metres>6000||!Number.isFinite(data.limit)||data.limit<=0||data.limit>900||
+    !Number.isFinite(data.left)||data.left<=0||data.left>data.limit)return null;
+  const care=Number.isFinite(data.care)?Math.min(100,Math.max(0,data.care)):100;
+  return {destination:data.destination,metres:data.metres,limit:data.limit,left:data.left,care,driving:data.driving===true};
+}
+
+function realTaxiTip(fare,task){
+  return Math.round(fare*.5*Math.min(1,2*task.left/task.limit)*task.care/100);
+}
+
+// Recreational boats use surveyed marina locations and the campaign hulls.
+const realBoatHarbours=["Kärdla sadam","Orjaku sadam","Kalana sadam"];
+
+function makeRealBoats(area,docks,roads,isDeck,canStand){
+  const models=crafts.filter(one=>one.kind==="boat");
+  const names=["Merike","Katariina","Leiger"], colours=[0x1f4e79,0xa8322a,0x1f6b52];
+  const boats=realBoatHarbours.flatMap((port,i)=>{
+    const dock=docks.get(port);
+    if(!dock)return [];
+    const obj=models[i]?openingClone(models[i].obj):boatModel(colours[i],names[i].toUpperCase());
+    const boat={...dock,obj,top:models[i]?.top||craftRules.boat.top,
+      name:names[i],port,home:dock.point.slice(),start:[dock.x,dock.z,dock.heading],speed:0,slip:0,roll:0,throttle:0};
+    obj.visible=true;
+    obj.name="Hiiumaa 1:1 · "+boat.name;
+    area.add(obj);
+    poseBoat(boat,0,0);
+    return [boat];
+  });
+  const water=(x,z)=>Math.abs(x)<57000&&Math.abs(z)<53000&&roads.isWater(x,z)&&!isDeck(x,z);
+  function near(x,z){
+    return boats.find(({point:[a,b]})=>Math.hypot(x-a,z-b)<4.5);
+  }
+  function blocked(x,z,own,heading=own.heading){
+    const u=Math.sin(heading),v=-Math.cos(heading);
+    for(const across of [-.87,.87])for(const forward of [-2.4,0,2.4]){
+      if(!water(x+u*forward-v*across,z+v*forward+u*across))return true;
+    }
+    return boats.some(o=>o!==own&&Math.hypot(x-o.x,z-o.z)<3.5);
+  }
+  function shore(boat){
+    for(let d=2;d<=17;d+=1.5)for(let i=0;i<16;i++){
+      const angle=i*Math.PI/8, x=boat.x+Math.sin(angle)*d, z=boat.z-Math.cos(angle)*d;
+      if(canStand(x,z))return [x,z];
+    }
+    return null;
+  }
+  return {boats,near,water,blocked,shore};
+}
+
+// The campaign aeroplane on the full-size map: same model and flight physics, real runway.
+function makeRealPlane(area,rows,heightAt,isWater,canStand){
+  const runways=rows.filter(row=>row[0]==="runway");
+  if(!runways.length)return null;
+  const span=row=>Math.hypot(row.at(-2)-row[1],row.at(-1)-row[2]);
+  const strip=runways.reduce((a,b)=>span(b)>span(a)?b:a);
+  const [ax,az,bx,bz]=[strip[1],strip[2],strip.at(-2),strip.at(-1)], length=span(strip);
+  const ux=(bx-ax)/length, uz=(bz-az)/length;
+  const start=[ax+ux*30,az+uz*30,Math.atan2(ux,-uz)];
+  const obj=planeModel();
+  obj.name="Hiiumaa 1:1 · Lennuk";
+  obj.visible=true;
+  area.add(obj);
+  const plane={kind:"plane",obj,...craftRules.plane};
+  let problem="";
+  function reset(){
+    Object.assign(plane,{x:start[0],z:start[1],heading:start[2],alt:heightAt(start[0],start[1])+.07,
+      speed:0,slip:0,vy:0,pitch:0,roll:0,pitchRate:0,rollRate:0,throttle:0,power:0,air:0,was:null,controls:null});
+    posePlane(plane,0,false,false,0);
+  }
+  const surface={
+    ground:heightAt, dryGround:(x,z)=>!isWater(x,z), level:0,
+    pavedAt:(x,z)=>{
+      const t=Math.max(0,Math.min(length,(x-ax)*ux+(z-az)*uz));
+      return Math.hypot(x-ax-ux*t,z-az-uz*t)<15;
+    },
+    // shortcut: every obstacle counts as 14 m tall, use roof and tree heights when the map has them.
+    obstacle:(x,z,y,speed,airborne)=>(!airborne||y-heightAt(x,z)<14)&&!isWater(x,z)&&!canStand(x,z,1.5),
+    trouble:text=>{problem=text;},
+    landed:()=>{},
+  };
+  reset();
+  return {
+    plane, start,
+    near:(x,z)=>Math.hypot(x-plane.x,z-plane.z)<plane.reach,
+    // Somewhere to stand beside the parked plane, or null while it moves or flies.
+    exit(){
+      if(plane.air||Math.abs(plane.speed)>1.5)return null;
+      for(let d=3;d<=12;d+=1.5)for(let i=0;i<16;i++){
+        const a=plane.heading+Math.PI/2+i*Math.PI/8, x=plane.x+Math.sin(a)*d, z=plane.z-Math.cos(a)*d;
+        if(canStand(x,z))return [x,z];
+      }
+      return null;
+    },
+    tick(turn,up,accelerate,brake,dt,time){
+      problem="";
+      const steps=Math.ceil(dt*120-1e-6);
+      for(let i=0;i<steps&&!problem;i++)navigatePlane(plane,turn,up,accelerate,brake,dt/steps,surface);
+      if(problem)reset();
+      posePlane(plane,dt,true,brake,time);
+      return problem;
+    },
+    park(){plane.speed=plane.throttle=plane.power=0;posePlane(plane,0,false,false,0);},
+    reset,
+  };
+}
+
+// Choose reachable buoys near the boat's berth on the actual coastline.
+function realNetSites(boat,sea){
+  const [x,z]=boat.start, size=6, queue=[[0,0]], seen=new Set(["0,0"]), sites=[];
+  for(let i=0;i<queue.length;i++){
+    const [a,b]=queue[i], u=x+a*size, v=z+b*size;
+    const distance=Math.hypot(a,b)*size;
+    if(distance>=48&&sites.every(([p,q])=>Math.hypot(p-u,q-v)>=44)&&
+        [0,Math.PI/2].every(heading=>!sea.blocked(u,v,boat,heading))){
+      sites.push([u,v]);
+      if(sites.length===nets.length)return sites;
+    }
+    for(const [da,db] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      const c=a+da,d=b+db,id=[c,d].join(",");
+      if(Math.hypot(c,d)*size>210||seen.has(id))continue;
+      const heading=Math.atan2(da,-db);
+      if([.5,1].some(t=>sea.blocked(u+da*size*t,v+db*size*t,boat,heading)))continue;
+      queue.push([c,d]);
+      seen.add(id);
+    }
+  }
+  return [];
+}
+
+function makeRealNets(area,sea){
+  const floats=nets.map(source=>{
+    const mesh=openingClone(source);
+    area.add(mesh);
+    return mesh;
+  });
+  let job=null;
+  function start(boat){
+    const from=boat.start.slice(0,2);
+    if(Math.hypot(boat.x-from[0],boat.z-from[1])>=12||Math.abs(boat.speed)>=4)
+      return "Võrkudele minekuks peatu oma kai juures.";
+    const sites=realNetSites(boat,sea);
+    if(!sites.length)return "Selle kai juures pole praegu vaba püügiala.";
+    job={from,fish:0,remaining:sites.length,stops:sites.map((at,i)=>{
+      const mesh=floats[i];
+      mesh.position.set(at[0],0,at[1]);
+      mesh.visible=true;
+      return {at,mesh,hold:0};
+    })};
+    return "Sõida lipuga poi juurde ja aeglusta.";
+  }
+  function stop(){
+    for(const mesh of floats)mesh.visible=false;
+    job=null;
+  }
+  function tick(boat,dt,time){
+    if(!job)return;
+    for(const [i,one] of job.stops.entries()){
+      if(!one.mesh.visible)continue;
+      one.mesh.position.y=Math.sin(time*1.7+i)*.09;
+      one.mesh.rotation.z=Math.sin(time*1.3+i*2)*.09;
+      if(Math.hypot(boat.x-one.at[0],boat.z-one.at[1])>6.5||Math.abs(boat.speed)>5)continue;
+      one.hold+=dt;
+      if(one.hold<1.6)continue;
+      one.mesh.visible=false;
+      job.fish+=3+Math.floor(Math.random()*6);
+      job.remaining--;
+      bell();
+    }
+    if(job.remaining||Math.hypot(boat.x-job.from[0],boat.z-job.from[1])>=12||Math.abs(boat.speed)>=4)return;
+    const pay=economy.nets+economy.fish*job.fish;
+    stop();
+    s.money+=pay;
+    s.jobs++;
+    bell();
+    save();
+    return "Saak maale toodud · +"+pay+" €";
+  }
+  function status(boat){
+    const distance=([x,z])=>Math.hypot(boat.x-x,boat.z-z);
+    const target=job.remaining
+      ? job.stops.filter(one=>one.mesh.visible).map(one=>one.at).sort((a,b)=>distance(a)-distance(b))[0]
+      : job.from;
+    const directions=["otse","paremal ees","paremal","paremal taga","taga","vasakul taga","vasakul","vasakul ees"];
+    const relative=Math.atan2(target[0]-boat.x,boat.z-target[1])-boat.heading;
+    const direction=directions[(Math.round(relative*4/Math.PI)%8+8)%8];
+    const label=job.remaining ? "Lähim võrk" : "Tagasi kai juurde";
+    return ["Võrgud · "+(job.stops.length-job.remaining)+"/"+job.stops.length+" · "+job.fish+" kala",
+      label+" "+Math.round(distance(target))+" m · "+direction];
+  }
+  return {start,stop,tick,status,active:()=>job!==null};
 }
 
 // A walkable, drivable map in local metres. The campaign keeps its shorter
@@ -23504,23 +24336,50 @@ const realIsland = (() => {
   let active=false, loading=null, ready=false, failure="", area, eye, roads, houses, woods, car, names;
   const keysDown=new Set();
   let dome, returnToMenu = null;
-  let roadGraph, roadTraffic, course, ribbon, elevation;
-  let showProfile = false;
+  let roadGraph, roadTraffic, course, ribbon, elevation, openingActors, vello, storyMarker, kopuActors, keyActors, realPolice, leida, sea, fishing, boat=null, airfield=null, flight=null;
+  const introPlan=storyDrives[0], photoPlan=storyDrives[1];
+  const roadJobs={
+    2:{field:"realKopu",plan:storyDrives[2],stops:[realKopuStops[1],realKopuStops[0]],
+      deadline:realKopuDeadline, offer:"Räägi Volliga Pompsude töökojas"},
+    3:{field:"realTrial",plan:storyDrives[3],stops:realTrialStops,
+      deadline:realTrialDeadline, offer:"Räägi Sassiga Pompsude töökojas"},
+    5:{field:"realFerry",plan:storyDrives[5],start:realFerryStart,stops:realFerryStops,
+      deadline:realFerryDeadline, offer:"Räägi Leidaga Sõru sadamas"},
+  };
+  const wrongKeyPlan=storyDrives[4];
+  let showProfile = false, taxiHitAt = -Infinity, coffee = 0, realFuelDirty = false, fuelStations = [];
+  const fuelStationNames=["Kärdla Olerex","Jetoil Kärdla tankla","Neste","Käina Olerex","Jetoil Käina tankla","Alexela"];
   const compass = ["põhja", "kirdesse", "itta", "kagusse", "lõunasse", "edelasse", "läände", "loodesse"];
-  let travelledMetres = 0, saveAt = 0, changed = false;
+  let travelledMetres = 0, saveAt = 0, changed = false, weatherSaved = 0;
   const saveKey = "hiiuRealIsland";
   const km = new Intl.NumberFormat("et-EE", {maximumFractionDigits: 3});
   const metres = new Intl.NumberFormat("et-EE", {maximumFractionDigits: 1});
-  function save() {
+  function saveView() {
     if (!ready || !changed) return;
     try {
-      localStorage[saveKey] = JSON.stringify({x, z, angle, zoom, focus, distance: travelledMetres});
+      weatherSaved=s.islandSeconds||0;
+      const [u,v]=boat?boat.point:flight?flight.point:[x,z];
+      localStorage[saveKey] = JSON.stringify({x:u,z:v,angle,zoom,focus,distance:travelledMetres,islandSeconds:weatherSaved});
       changed = false;
     } catch {}
   }
   function restore() {
     try {
-      const stored = JSON.parse(localStorage[saveKey] || "null");
+      weatherSaved=s.islandSeconds||0;
+      const legacy = localStorage.getItem(saveKey);
+      if(legacy===null){
+        for(const name of realSaveLandmarks(s)){
+          const row=names.find(row=>row.name===name);
+          if(!row)continue;
+          jump(row);
+          if(!changed)continue;
+          notice="Asukoht vanast salvestusest · "+focus;
+          return;
+        }
+        notice="";
+        return;
+      }
+      const stored = JSON.parse(legacy);
       if (!stored) return;
       const {x: u, z: v, angle: heading, zoom: height} = stored;
       if ([u, v].every(Number.isFinite) && canStand(u, v)) {
@@ -23530,15 +24389,45 @@ const realIsland = (() => {
         if (typeof stored.focus === "string" && names.some(row => row.name === stored.focus)) focus = stored.focus;
       }
       if (Number.isFinite(stored.distance) && stored.distance >= 0) travelledMetres = stored.distance;
+      if(Number.isFinite(stored.islandSeconds)&&stored.islandSeconds>weatherSaved){
+        weatherSaved=stored.islandSeconds;
+        s.islandSeconds=weatherSaved;
+      }
     } catch {}
   }
-  addEventListener("pagehide", save);
+  function backupView(){
+    saveView();
+    try {return savedRealMapView(JSON.parse(localStorage.getItem(saveKey)));}catch{return null;}
+  }
+  function replaceBackupView(view){
+    try{
+      if(view)localStorage.setItem(saveKey,JSON.stringify(view));
+      else localStorage.removeItem(saveKey);
+    }catch{}
+    if(!ready)return;
+    [x,z,angle,zoom]=views["Kärdla Keskväljak"];
+    travelledMetres=0;
+    focus="Kärdla Keskväljak";
+    changed=false;
+    driving=false;
+    speed=0;
+    clearCourse();
+    restore();
+    saveView();
+  }
+  addEventListener("visibilitychange",()=>{
+    if(active&&document.hidden)engineSound(null);
+  });
+  addEventListener("pagehide", saveView);
   let x=-10.7,z=-5.8,angle=Math.PI,zoom=30,last=0,speed=0,driving=false;
   let search=false, query="", focus="Kärdla Keskväljak", rows=[], index=0, notice="";
-  let shops,square,sun,beaconView=false,harbours,kaina,isDeck,posti;
+  const driven={ride:{side:0,spin:0,push:0},tuning:{},motor:{},carPush:{},steerNow:0};
+  let wheelTravel=0;
+  let shops,square,sun,hemisphere,weatherMeshes,lightAt=0,beaconView=false,harbours,kaina,isDeck,posti;
   const views={"Kärdla Keskväljak":[x,z,angle,zoom],
     "Rookopli":[-29.82,18,0,0],"Keskväljak · idapeatus":[-25,38.2,.677,0],
     "Keskväljak · läänepeatus":[-36,27.3,-2.451,0]};
+  const heightAt=(x,z)=>isDeck.heightAt(x,z)??roads.heightAt(x,z);
   const canStand=(a,b,r=.38)=>
     (!roads.isWater(a,b)||isDeck(a,b)) && !harbours.blocked(a,b,r) && !kaina.blocked(a,b,r) && !posti.blocked(a,b,r) &&
      !houses.blockedAt(a,b,r) && !woods.blockedAt(a,b,r) && !square.blocked(a,b,r);
@@ -23577,36 +24466,90 @@ const realIsland = (() => {
     sun.shadow.bias=-.0002;
     sun.shadow.autoUpdate=false;
     area.add(sun.target);
-    realBeacons(area,T,data.names);
-    area.add(sun,new T.HemisphereLight(0xfffaff,0xabad85,1.18));
+    hemisphere=new T.HemisphereLight(0xfffaff,0xabad85,1.18);
+    area.add(sun,hemisphere);
+    weatherMeshes=scene.userData.precipitation.map(source=>{
+      const clone=source.clone();
+      area.add(clone);
+      return {clone,source};
+    });
     roadGraph = buildRealRoutes(data.roads);
-    roads=buildRealRoads(area,T,data.roads,data.water,data.land,data.areas);
+    // Detailed plazas and harbour aprons already have authored floors, steps
+    // and ramps. Grade their immediate plots and join them back into the DTM.
+    const sites=[
+      [0,20,110,110], [-6,-106,42,37], [978,865,67,81],
+      [1554,18626,224,233], [246,-650,115,65],
+      [17212,14684,215,240,0],[-12888,33963,100,240,0],
+    ].map(([x,z,w,d,y])=>({x,z,w,d,y:y??elevation.at(x,z)??0}));
+    function gradedHeight(x,z){
+      const site=sites.find(p=>Math.max(Math.abs(x-p.x)-p.w,Math.abs(z-p.z)-p.d)<45);
+      const measured=elevation.at(x,z)??0;
+      if(!site)return measured;
+      const gap=Math.max(Math.abs(x-site.x)-site.w,Math.abs(z-site.z)-site.d);
+      return T.MathUtils.lerp(site.y,measured,T.MathUtils.smoothstep(gap,0,45));
+    }
+    function detailRoot(x,z){
+      const root=new T.Group();
+      root.position.y=roads.heightAt(x,z);
+      area.add(root);
+      return root;
+    }
+    roads=buildRealRoads(area,T,data.roads,data.water,data.land,data.areas,{at:gradedHeight});
     isDeck=buildRealQuays(area,T,roads);
+    realBeacons(area,T,data.names,heightAt);
     harbours=detailHarbours(area,T,data.names);
-    kaina=detailKaina(area,T,data.names,data.buildings);
+    kaina=detailKaina(detailRoot(1554,18626),T,data.names,data.buildings);
     Object.assign(views,harbours.views,kaina.views);
-    houses=buildRealBuildings(area,T,data.buildings,roofMeshes);
+    houses=buildRealBuildings(area,T,data.buildings,roofMeshes,heightAt);
     woods=buildRealWoods(area,T,data.woods,houses,roads);
-    square=detailKardla(area,T);
-    shops=detailShops(area,T,data.buildings);
-    posti=detailPosti(area,T,data.names,views,data.roads);
-    addMarinas(area,T,data,roads,isDeck,views,canStand);
-    car=openingClone(myCar);
+    square=detailKardla(detailRoot(0,20),T);
+    shops=detailShops(area,T,data.buildings,heightAt);
+    posti=detailPosti(detailRoot(246,-650),T,data.names,views,data.roads);
+    const docks=addMarinas(area,T,data,roads,isDeck,views,canStand,realBoatHarbours);
+    sea=makeRealBoats(area,docks,roads,isDeck,canStand);
+    fishing=makeRealNets(area,sea);
+    airfield=makeRealPlane(area,data.roads,heightAt,roads.isWater,canStand);
+    car=cloneRealCar(myCar);
     area.add(car);
-    roadTraffic = makeRealTraffic(area,roadGraph,parked.filter(car=>["e36","e46","omega","passat","superb"].includes(car.userData.look?.[2])));
+    const localCars=parked.filter(car=>["e36","e46","omega","passat","superb"].includes(car.userData.look?.[2]));
+    roadTraffic = makeRealTraffic(area,roadGraph,localCars,cloneRealCar,heightAt);
+    openingActors=makeRealOpeningActors(area,heightAt);
+    vello=makeRealPhotoActor(area,heightAt);
+    kopuActors=makeRealKopuActors(area,heightAt);
+    keyActors=makeRealWrongKeyActors(area,heightAt);
+    realPolice=makeRealPolice(area,roadGraph,heightAt,canStand);
+    leida=makeRealFerryActor(area,heightAt);
+    storyMarker=new T.Mesh(new T.RingGeometry(.58,.68,24),
+      new T.MeshBasicMaterial({color:0xffce68,side:T.DoubleSide}));
+    storyMarker.rotation.x=-Math.PI/2;
+    storyMarker.visible=false;
+    area.add(storyMarker);
     delete data.names["Kärdla keskväljak"]; // replace the ambiguous stop with both platforms
     for(const key of ["Rookopli","Keskväljak · idapeatus","Keskväljak · läänepeatus"])
       data.names[key]=views[key].slice(0,2);
     data.names["Kärdla Põhikool"]=data.names["Kärdla Kool"];
     data.names["Pikk Maja"]=data.names["Hiiumaa muuseum"];
+    for(const one of sea.boats){
+      const name=one.port+" · "+one.name;
+      data.names[name]=one.point;
+      views[name]=[...one.point,Math.atan2(one.x-one.point[0],one.point[1]-one.z),0];
+    }
+    if(airfield){
+      const [u,v,heading]=airfield.start, spot=[u-Math.sin(heading)*5,v+Math.cos(heading)*5];
+      data.names["Lennuk · Kärdla lennuväli"]=spot;
+      views["Lennuk · Kärdla lennuväli"]=[...spot,heading,0];
+    }
+    for(const stop of [...realKopuStops,...realTrialStops,...realWrongKeyStops,realFerryStart,...realFerryStops,realTaxiStart,...realTaxiStops])data.names[stop.name]=stop.point;
     // Keep the villages searchable even when a short search picks the ferry.
     const suggested={"Kärdla Keskväljak":[-10.7,-5.8]};
     for(const name of ["Heltermaa sadam","Sõru sadam","Käina","Elamuskeskus Tuuletorn","Orjaku sadam","Kalana sadam"])
       suggested[name]=data.names[name];
     names=Object.entries({...suggested,...data.names})
       .map(([name,point])=>({name,point,key:plain(name)}));
+    fuelStations=names.filter(row=>fuelStationNames.includes(row.name));
     restore();
     ready=true;
+    saveView();
   }
   function enter(onExit) {
     if (!mapOpen || !renderer) return;
@@ -23616,14 +24559,26 @@ const realIsland = (() => {
     last=speed=0;
     grab=null;
     finder.open=false;
-    loading??=load().catch(error=>{
+    if(ready)resumeRealStory();
+    loading??=load().then(()=>{if(active)resumeRealStory();}).catch(error=>{
       failure="Kaarti ei õnnestunud laadida. Vajuta Esc.";
       console.error(error);
     });
     return loading;
   }
   function close(){
-    save();
+    if(boat)leaveRealBoat(true);
+    if(flight)leaveRealPlane(true);
+    if(s.realOpening&&openingAvailable()){rememberOpening();save();}
+    rememberRoadTask();
+    rememberWrongKey();
+    rememberTaxi();
+    saveRealFuel();
+    realPolice?.clear();
+    engineSound(null);
+    vehicleSounds.quiet();
+    if((s.islandSeconds||0)>weatherSaved+1)changed=true;
+    saveView();
     active=driving=search=false;
     speed=0;
     keysDown.clear();
@@ -23669,11 +24624,14 @@ const realIsland = (() => {
     search = false;
     notice = "";
     const positions = [], indices = [];
-    for (let i=1;i<trip.points.length;i++) {
+    for(let i=1;i<trip.points.length;i++){
       const [a,b]=trip.points[i-1], [c,d]=trip.points[i], len=trip.cumulative[i]-trip.cumulative[i-1];
-      const u=(d-b)*.47/len, v=(c-a)*.47/len, n=positions.length/3;
-      positions.push(a+u,.069,b-v,a-u,.069,b+v,c+u,.069,d-v,c-u,.069,d+v);
-      indices.push(n,n+1,n+2,n+2,n+1,n+3);
+      const u=(d-b)*.47/len,v=(c-a)*.47/len;
+      onRealTerrain([[a+u,b-v],[a-u,b+v],[c-u,d+v],[c+u,d-v]],corners=>{
+        const start=positions.length/3;
+        for(const [x,z] of corners)positions.push(x,heightAt(x,z)+.12,z);
+        for(let n=1;n+1<corners.length;n++)indices.push(start,start+n,start+n+1);
+      });
     }
     if (positions.length) {
       const geometry = new T.BufferGeometry();
@@ -23711,6 +24669,12 @@ const realIsland = (() => {
   }
   function jump(row){
     if(!row)return;
+    if(boat){notice="Enne mine kaldale.";return;}
+    if(flight){notice="Enne maandu ja välju.";return;}
+    if((s.realOpening&&openingAvailable())||(s.realPhoto&&photoAvailable())||roadTask()||wrongKeyTask()||s.realTaxi){
+      notice="Ülesande ajal juhatab sihtkohta GPS.";
+      return;
+    }
     const [a,b]=row.point;
     beaconView=false;
     const entrance=views[row.name] || houses.searchView(row.name,a,b,canStand);
@@ -23737,7 +24701,78 @@ const realIsland = (() => {
     }
     notice="Selles kohas pole käidavat maad.";
   }
+  function leaveRealStoryCar(){
+    const dx=Math.sin(angle),dz=-Math.cos(angle);
+    const offsets=[[-dz*2.35,dx*2.35],[dz*2.35,-dx*2.35],[-dx*3.1,-dz*3.1],[dx*3.1,dz*3.1]];
+    const spot=offsets.find(([a,b])=>canStand(x+a,z+b)&&!roadTraffic.blocks(x+a,z+b,.38));
+    if(!spot){notice="Auto kõrval pole väljumiseks ruumi.";return null;}
+    const parked=[x,z,angle];
+    x+=spot[0];z+=spot[1];
+    driving=false;speed=0;zoom=0;changed=true;
+    return parked;
+  }
   function changeVehicle(){
+    const stolen=wrongKeyTask();
+    if(stolen&&stolen.step>0&&driving){
+      const parked=leaveRealStoryCar();
+      if(!parked)return;
+      stolen.parked=parked;
+      rememberWrongKey();
+      return;
+    }
+    const parked=stolen?.parked;
+    if(parked&&!driving&&Math.hypot(x-parked[0],z-parked[1])<4.5){
+      if(!canStand(parked[0],parked[1],1.18))return;
+      [x,z,angle]=parked;
+      driving=true;speed=0;zoom=6;changed=true;
+      if(stolen.step===0){
+        stolen.step=1;
+        focus="Selver";
+        clearCourse();
+        notice=wrongKeyPlan.steps[0].say;
+        speak(notice);
+      }
+      rememberWrongKey();
+      rememberTaxi();
+      saveRealFuel();
+      saveView();
+      return;
+    }
+    if(stolen&&stolen.step>0){
+      notice="Mine rohelise WMB juurde.";
+      return;
+    }
+    if(s.realOpening && openingAvailable()){
+      const task=s.realOpening;
+      if(driving){
+        const parked=leaveRealStoryCar();
+        if(!parked)return;
+        task.parked=parked;
+      }else{
+        if(Math.hypot(x-task.parked[0],z-task.parked[1])>4.5){
+          notice="Mine punase WMB juurde.";
+          return;
+        }
+        if(!canStand(...task.parked.slice(0,2),1.18)){
+          notice="Auto ümber pole praegu ruumi.";
+          return;
+        }
+        [x,z,angle]=task.parked;
+        driving=true;speed=0;zoom=6;
+        if(!task.step){
+          const trip=roadGraph.find([x,z],realOpeningStops.school);
+          task.step=1;
+          task.left=trip ? Math.max(introPlan.steps[1].time,Math.ceil((trip.metres/11+40)/5)*5) : 240;
+          guideOpening();
+          notice=introPlan.steps[0].say;
+          speak(notice);
+        }
+      }
+      rememberOpening();
+      changed=true;
+      save();
+      return;
+    }
     if(!driving&&!canStand(x,z,1.5)){notice="Auto jaoks on vaja rohkem ruumi.";return;}
     driving=!driving;speed=0;notice="";zoom=driving?6:0;
   }
@@ -23760,9 +24795,40 @@ const realIsland = (() => {
     if(k==="escape"||k==="m"){close();return;}
     if(k==="f11"){if(!e.repeat)fullscreen();return;}
     if(!ready||e.repeat)return;
-    if(k==="/")find();
+    if(k==="/"&&boundGameKey(driving||boat?"car":"walk",k)==="/")find();
     else if(k==="h")notice=houses.inspect(x,z,Math.sin(angle),-Math.cos(angle));
-    else if(k==="g")changeVehicle();
+    else if(k==="y"){cycleWeather();atmosphereTick(0,eye);notice=islandTime();}
+    else if(k==="9")realFuelService();
+    else if(k==="f"&&(useRealPlane()||useRealBoat()))return;
+    else if(flight)keysDown.add(k);
+    else if((k==="g"||k==="f")&&!boat)changeVehicle();
+    else if(k==="q"&&boat&&fishing.active()){
+      fishing.stop();
+      notice="Loobusid võrgupüügist.";
+    }
+    else if(k==="e"){
+      if(boat){if(!fishing.active())notice=fishing.start(boat);return;}
+      if(buyRealGoods()||offerTaxi())return;
+      if(photoAvailable())photoInteract();
+      else if(roadJobAvailable())offerRoadJob();
+      else if(wrongKeyAvailable())offerWrongKey();
+      else offerOpening();
+    }
+    else if(k==="r"&&s.realTaxi)guide(realTaxiStops[s.realTaxi.destination]);
+    else if(k==="r"&&openingAvailable())guideOpening();
+    else if(k==="r"&&photoAvailable())guide(photoTarget());
+    else if(k==="r"&&roadJobAvailable())guide(roadTarget());
+    else if(k==="r"&&wrongKeyAvailable())guideWrongKey();
+    else if(k==="q"&&s.realTaxi)endTaxi("Loobusid taksosõidust.");
+    else if(k==="q"&&s.realOpening&&openingAvailable())failOpening("Loobusid ülesandest.");
+    else if(k==="q"&&photoAvailable()&&s.realPhoto){
+      s.realPhoto=0;
+      clearCourse();
+      notice="Loobusid ülesandest.";
+      save();
+    }
+    else if(k==="q"&&roadJobAvailable()&&roadTask())failRoadJob("Loobusid ülesandest.");
+    else if(k==="q"&&wrongKeyTask())cancelWrongKey();
     else if(k==="f1"){zoom=zoom>0?0:20;changed=true;}
     else if(k==="home")jump(names[0]);
     else if(k==="x")clearCourse();
@@ -23777,30 +24843,654 @@ const realIsland = (() => {
     zoom=Math.min(170,Math.max(0,(zoom+2)*Math.exp(.0016*e.deltaY)-2));
     changed=true;
   },{capture:true,passive:false});
+  function realShopHere(){
+    return !driving&&shops.entrances.find(({point:[a,b]})=>Math.hypot(x-a,z-b)<3);
+  }
+  function realShopPrompt(){
+    return s.basket ? "Müü korvitäis · "+s.basket*economy.forage+" €" : "Kohv ja pirukas · "+economy.coffee+" €";
+  }
+  function buyRealGoods(){
+    const shop=realShopHere();
+    if(!shop)return false;
+    if(s.basket){
+      const price=s.basket*economy.forage;
+      s.money+=price;
+      s.basket=0;
+      notice=shop.name+" ostis korvitäie ära · "+price+" €.";
+    }else if(s.money<economy.coffee){
+      notice="Raha jääb puudu.";
+      return true;
+    }else{
+      s.money-=economy.coffee;
+      coffee=30;
+      notice="Kohv ja pirukas · 30 sekundit kiiremat sammu.";
+    }
+    bell();
+    save();
+    return true;
+  }
+  function taxiNearStop(){
+    const [a,b]=realTaxiStart.point;
+    return Math.hypot(x-a,z-b)<8;
+  }
+  function offerTaxi(){
+    if(!taxiNearStop()||!driving||Math.abs(speed)>.5||s.realTaxi||
+      s.realOpening||s.realPhoto||roadTask()||wrongKeyTask()||drive||s.jail||intro||race||craft)return false;
+    const destination=s.jobs%realTaxiStops.length, target=realTaxiStops[destination];
+    const trip=roadGraph.find([x,z],target.point);
+    if(!trip){notice="Kliendi sihtkohta ei leitud sõiduteed.";return true;}
+    const limit=Math.ceil((trip.metres/12+35)/5)*5;
+    s.realTaxi={destination,metres:trip.metres,limit,left:limit,care:100,driving};
+    taxiHitAt=-Infinity;
+    guide(target);
+    notice="Klient • "+target.name+", palun.";
+    speak(notice);
+    changed=true;
+    rememberTaxi();
+    saveView();
+    return true;
+  }
+  function rememberTaxi(){
+    if(!s.realTaxi)return;
+    s.realTaxi.driving=driving;
+    save();
+  }
+  function endTaxi(line){
+    s.realTaxi=null;
+    clearCourse();
+    notice=line;
+    save();
+  }
+  function taxiImpact(speed){
+    if(!s.realTaxi||speed<4||performance.now()-taxiHitAt<1200)return;
+    taxiHitAt=performance.now();
+    s.realTaxi.care=Math.max(0,s.realTaxi.care-Math.min(45,Math.round((speed-3)*4)));
+    notice="Klient • Ai! Vaata, kuhu sõidad!";
+  }
+  function checkTaxi(dt){
+    const task=s.realTaxi;
+    if(!task)return;
+    task.left-=dt;
+    if(task.left<=0){endTaxi("Taksosõidu aeg sai läbi.");return;}
+    const target=realTaxiStops[task.destination], [a,b]=target.point;
+    if(!driving||Math.abs(speed)>.5||Math.hypot(x-a,z-b)>8)return;
+    const fare=economy.taxi(task.metres),tip=realTaxiTip(fare,task);
+    s.money+=fare+tip;
+    s.jobs++;
+    community.job("Takso");
+    focus=target.name;
+    endTaxi("Taksosõit tehtud · "+fare+" € ja jootraha "+tip+" €.");
+    bell();
+  }
+  function taxiHud(w,ink,white){
+    const task=s.realTaxi,width=Math.min(375,w-36),left=w-width-18,top=73;
+    const target=realTaxiStops[task.destination];
+    box(left,top,width,95,ink,12);
+    txt("Takso",left+15,top+25,17,white,"left",700);
+    txt("Vii klient: "+target.name,left+15,top+50,15,white,"left");
+    mapButton(left+width-78,top+7,68,31,"GPS  R",()=>guide(target));
+    txt(Math.ceil(task.left)+" s jäänud  ·  Rahulolu "+task.care+"%  ·  Q Loobu",left+15,top+76,14,"#afd2dd","left");
+  }
+  function wrongKeyAvailable(){
+    return realStoryAvailable(4);
+  }
+  function wrongKeyTask(){
+    return wrongKeyAvailable()?s.realWrongKey:null;
+  }
+  function wrongKeyTarget(){
+    const task=wrongKeyTask();
+    return realWrongKeyStops[task?.step===0?1:0];
+  }
+  function nearRein(){
+    const [a,b]=realWrongKeyStops[0].point;
+    return Math.hypot(x-a,z-b)<9;
+  }
+  function offerWrongKey(){
+    if(wrongKeyTask()||driving||!nearRein())return;
+    s.realWrongKey={step:0,retry:0,driving:false,parked:[...realWrongKeyStops[1].point,-1.26]};
+    guideWrongKey();
+    notice=wrongKeyPlan.offer;
+    speak(notice);
+    changed=true;
+    rememberWrongKey();
+    saveView();
+  }
+  function guideWrongKey(){
+    if(wrongKeyTask()?.step!==1)guide(wrongKeyTarget());
+  }
+  function rememberWrongKey(){
+    const task=wrongKeyTask();
+    if(!task)return;
+    task.driving=driving;
+    if(driving&&task.step>0)task.parked=[x,z,angle];
+    save();
+  }
+  function cancelWrongKey(){
+    if(s.realWrongKey.step>0){driving=false;speed=0;zoom=0;}
+    s.realWrongKey=null;
+    realPolice.clear();
+    clearCourse();
+    notice="Loobusid ülesandest.";
+    save();
+  }
+  function checkWrongKey(dt){
+    const task=wrongKeyTask();
+    if(!task||!task.step)return;
+    if(task.step===1){
+      task.retry=Math.max(0,task.retry-dt);
+      if(task.retry)return;
+      const result=realPolice.tick(dt,x,z,speed,wrongKeyPlan.steps[1].stars);
+      if(result==="fine"){
+        const fine=policeFine(wrongKeyPlan.steps[1].stars);
+        s.money-=fine;
+        task.retry=9;
+        speed=0;
+        notice="Kinni peetud! Trahv "+fine+" €.";
+        rememberWrongKey();
+      }
+      if(result==="escaped"){
+        task.step=2;
+        community.escape();
+        guideWrongKey();
+        notice=wrongKeyPlan.steps[1].say;
+        speak(notice);
+        rememberWrongKey();
+      }
+      return;
+    }
+    if(!driving||Math.abs(speed)>.5||!nearRein())return;
+    area.remove(car);
+    car=cloneRealCar(keyActors.car);
+    area.add(car);
+    keyActors.car.visible=false;
+    const line=wrongKeyPlan.steps[2].say;
+    rewardStory(wrongKeyPlan);
+    clearCourse();
+    focus=realWrongKeyStops[0].name;
+    notice=line+"  ·  +"+wrongKeyPlan.pay+" €";
+    speak(line);
+    save();
+  }
+  function wrongKeyHud(w,ink,white){
+    const task=wrongKeyTask(), width=Math.min(375,w-36),left=w-width-18,top=73;
+    const next=task?wrongKeyPlan.steps[task.step].text:
+      (nearRein()&&!driving?"E  ":"")+"Räägi Reinuga Heltermaa sadamas";
+    box(left,top,width,task?95:70,ink,12);
+    txt(wrongKeyPlan.title,left+15,top+25,17,white,"left",700);
+    txt(next,left+15,top+50,15,white,"left");
+    if(task?.step!==1)mapButton(left+width-78,top+7,68,31,"GPS  R",guideWrongKey);
+    if(task){
+      const label=task.step===1?(task.retry>0?"Pärast trahvi jätkub jälitus":"Politsei otsib sind  ★★"):"";
+      txt(label+"  Q Loobu",left+15,top+76,14,"#afd2dd","left");
+    }
+  }
+  function roadJobAvailable(){
+    return !!roadJobs[s.story]&&realStoryAvailable(s.story);
+  }
+  function roadTask(){
+    return roadJobAvailable()?s[roadJobs[s.story].field]:null;
+  }
+  function roadTarget(){
+    const task=roadTask();
+    const job=roadJobs[s.story];
+    return task?job.stops[task.leg]:job.start||realKopuStops[0];
+  }
+  function roadTargetNearby(){
+    const [a,b]=roadTarget().point;
+    return Math.hypot(x-a,z-b)<8;
+  }
+  function offerRoadJob(){
+    if(roadTask()||!roadTargetNearby())return;
+    if(!startRoadLeg(0))return;
+    notice=roadJobs[s.story].plan.offer;
+    speak(notice);
+  }
+  function startRoadLeg(leg){
+    const job=roadJobs[s.story], target=job.stops[leg];
+    const trip=roadGraph.find([x,z],target.point);
+    if(!trip){notice="Sihtkohani ei leitud sõiduteed.";return false;}
+    const step=job.plan.steps[leg];
+    s[job.field]={leg,left:job.deadline(trip.metres,step.time,leg),driving};
+    if(step.stars)Object.assign(s[job.field],{retry:0,evaded:false});
+    guide(target);
+    changed=true;
+    rememberRoadTask();
+    saveView();
+    return true;
+  }
+  function rememberRoadTask(){
+    const task=roadTask();
+    if(!task)return;
+    task.driving=driving;
+    save();
+  }
+  function failRoadJob(line){
+    s[roadJobs[s.story].field]=null;
+    realPolice.clear();
+    clearCourse();
+    notice=line;
+    save();
+  }
+  function checkRoadJob(dt){
+    const task=roadTask();
+    if(!task)return;
+    task.left-=dt;
+    const {plan,stops,start}=roadJobs[s.story], step=plan.steps[task.leg];
+    if(task.left<=0){failRoadJob("Aeg sai läbi. Uue katse koht: "+(start||realKopuStops[0]).name+".");return;}
+    if(step.stars&&!task.evaded){
+      task.retry=Math.max(0,task.retry-dt);
+      if(!task.retry){
+        const result=realPolice.tick(dt,x,z,speed,step.stars);
+        if(result==="fine"){
+          const fine=policeFine(step.stars);
+          s.money-=fine;
+          task.retry=9;
+          speed=0;
+          notice="Kinni peetud! Trahv "+fine+" €. Sõit jätkub.";
+          rememberRoadTask();
+        }else if(result==="escaped"){
+          task.evaded=true;
+          community.escape();
+          rememberRoadTask();
+        }
+      }
+    }
+    if(!driving||(step.stop&&Math.abs(speed)>.5)||!roadTargetNearby())return;
+    focus=stops[task.leg].name;
+    if(step.stars)realPolice.clear();
+    if(task.leg+1<plan.steps.length){
+      if(!startRoadLeg(task.leg+1))return;
+      notice=step.say||"Kontrollpunkt läbitud.";
+    }else{
+      rewardStory(plan);
+      clearCourse();
+      notice=step.say+"  ·  +"+plan.pay+" €";
+      save();
+    }
+    if(step.say)speak(step.say);
+  }
+  function roadJobHud(w,ink,white){
+    const job=roadJobs[s.story], task=roadTask(), width=Math.min(375,w-36),left=w-width-18,top=73;
+    const next=task?job.plan.steps[task.leg].text:(roadTargetNearby()?"E  ":"")+job.offer;
+    box(left,top,width,task?95:70,ink,12);
+    txt(job.plan.title,left+15,top+25,17,white,"left",700);
+    txt(next,left+15,top+50,15,white,"left");
+    mapButton(left+width-78,top+7,68,31,"GPS  R",()=>guide(roadTarget()));
+    if(task){
+      const seconds=Math.ceil(task.left);
+      const time=Math.floor(seconds/60)+":"+String(seconds%60).padStart(2,"0");
+      const pursuit=job.plan.steps[task.leg].stars&&!task.retry&&!task.evaded?"  ·  Politsei ★":"";
+      txt(time+" jäänud"+pursuit+"  ·  Q Loobu",left+15,top+76,14,"#afd2dd","left");
+    }
+  }
+  function realStoryAvailable(index){
+    return s.story===index && !drive && !s.jail && !intro && !race && !craft && !s.realTaxi && !boat && !flight;
+  }
+  function openingAvailable(){
+    return realStoryAvailable(0);
+  }
+  function photoAvailable(){
+    return realStoryAvailable(1);
+  }
+  function photoTarget(){
+    return realPhotoStops[s.realPhoto%3];
+  }
+  function photoNearby(){
+    const [a,b]=photoTarget().point;
+    return !driving&&Math.hypot(x-a,z-b)<5;
+  }
+  function photoInteract(){
+    if(!photoNearby())return;
+    const step=s.realPhoto;
+    const line=step ? photoPlan.steps[step-1].say : photoPlan.offer;
+    if(step===3){
+      rewardStory(photoPlan);
+      clearCourse();
+      notice=line+"  ·  +"+photoPlan.pay+" €";
+    }else{
+      s.realPhoto=step+1;
+      guide(photoTarget());
+      notice=line;
+    }
+    speak(line);
+    changed=true;
+    saveView();
+    save();
+  }
+  function showStoryActors(){
+    const available=photoAvailable(), kopu=roadJobAvailable(), key=wrongKeyAvailable();
+    vello.visible=available&&Math.hypot(x-vello.position.x,z-vello.position.z)<120;
+    if(vello.visible)vello.rotation.y=Math.atan2(x-vello.position.x,z-vello.position.z);
+    kopuActors.update(kopu&&s.story!==5,roadTask(),x,z,s.story);
+    leida.visible=kopu&&s.story===5&&Math.hypot(x-leida.position.x,z-leida.position.z)<130;
+    if(leida.visible)leida.rotation.y=Math.atan2(x-leida.position.x,z-leida.position.z);
+    const task=wrongKeyTask(), parked=task?.parked;
+    const rein=keyActors.rein;
+    rein.visible=key&&Math.hypot(x-rein.position.x,z-rein.position.z)<130;
+    if(rein.visible)rein.rotation.y=Math.atan2(x-rein.position.x,z-rein.position.z);
+    keyActors.car.visible=!!parked&&(task.step===0||!driving)&&Math.hypot(x-parked[0],z-parked[1])<200;
+    if(keyActors.car.visible){
+      const [u,v,heading]=parked;
+      keyActors.car.rotation.y=-heading;
+      groundRealCar(keyActors.car,u,v,Math.sin(heading),-Math.cos(heading),heightAt,.12);
+    }
+    const [a,b]=(key?wrongKeyTarget():kopu?roadTarget():photoTarget()).point;
+    storyMarker.visible=(available||kopu||(key&&task?.step!==1))&&Math.hypot(x-a,z-b)<145;
+    if(storyMarker.visible)storyMarker.position.set(a,heightAt(a,b)+.11,b);
+  }
+  function rememberOpening(){
+    const task=s.realOpening;
+    if(!task)return;
+    task.at=[x,z,angle];
+    task.driving=driving;
+    if(driving)task.parked=task.at.slice();
+  }
+  function resumeRealStory(){
+    if(s.realTaxi){
+      driving=s.realTaxi.driving&&canStand(x,z,1.18);
+      if(driving&&zoom<1)zoom=6;
+      guide(realTaxiStops[s.realTaxi.destination]);
+      return;
+    }
+    const stolen=wrongKeyTask();
+    if(stolen){
+      driving=stolen.driving&&canStand(x,z,1.18);
+      if(driving&&zoom<1)zoom=6;
+      guideWrongKey();
+      return;
+    }
+    const task=roadTask();
+    if(task){
+      driving=task.driving&&canStand(x,z,1.18);
+      if(driving&&zoom<1)zoom=6;
+      guide(roadTarget());
+      return;
+    }
+    if(photoAvailable()&&s.realPhoto){guide(photoTarget());return;}
+    resumeOpening();
+  }
+  function resumeOpening(){
+    const task=s.realOpening;
+    if(!task||!openingAvailable())return;
+    if(!canStand(...task.at.slice(0,2),task.driving?1.18:.38)||
+       !canStand(...task.parked.slice(0,2),1.18)){
+      failOpening("Auto asukoht ei olnud enam läbitav. Räägi Selveri juures Joonasega.");
+      return;
+    }
+    [x,z,angle]=task.at;
+    driving=task.driving;
+    if(driving&&zoom<1)zoom=6;
+    guideOpening();
+  }
+  function guideOpening(){
+    const task=s.realOpening;
+    const goal=task ? task.step ? ["Kärdla kool",realOpeningStops.school] : ["Punane WMB",task.parked] : ["Joonas · Selver",realOpeningStops.giver];
+    guide({name:goal[0],point:goal[1].slice(0,2)});
+  }
+  function offerOpening(){
+    if(!openingAvailable()||s.realOpening||driving||Math.hypot(x-realOpeningStops.giver[0],z-realOpeningStops.giver[1])>6)return;
+    if(!canStand(...realOpeningStops.parking.slice(0,2),1.18)){
+      notice="Parkimiskoht on kinni.";
+      return;
+    }
+    s.realOpening={step:0,left:null,at:[x,z,angle],parked:realOpeningStops.parking.slice(),driving:false};
+    guideOpening();
+    notice=introPlan.offer;
+    speak(notice);
+    save();
+  }
+  function failOpening(line){
+    if(!s.realOpening)return;
+    s.realOpening=null;
+    clearCourse();
+    notice=line;
+    save();
+  }
+  function checkOpening(dt){
+    if(!openingAvailable())return;
+    const task=s.realOpening;
+    if(!task)return;
+    rememberOpening();
+    if(!task.step)return;
+    task.left-=dt;
+    if(task.left<=0){
+      failOpening("Aeg sai läbi. Uue katse jaoks räägi Selveri juures Joonasega.");
+      return;
+    }
+    if(!driving||Math.abs(speed)>.5||Math.hypot(x-realOpeningStops.school[0],z-realOpeningStops.school[1])>=9)return;
+    const finished=openingActors.car;
+    area.remove(car);
+    car=cloneRealCar(finished);
+    area.add(car);
+    finished.visible=false;
+    rewardStory(introPlan);
+    focus="Kärdla kool";
+    clearCourse();
+    notice=introPlan.steps[1].say+"  ·  +"+introPlan.pay+" €";
+    speak(introPlan.steps[1].say);
+    save();
+  }
+  function openingHud(w,ink,white){
+    if(!openingAvailable())return;
+    const task=s.realOpening, width=Math.min(375,w-36), left=w-width-18, top=73;
+    const next=task ? introPlan.steps[task.step].text :
+      Math.hypot(x-realOpeningStops.giver[0],z-realOpeningStops.giver[1])<=6&&!driving ?
+        "E  Räägi Joonasega" : "Räägi Joonasega Selveri juures";
+    box(left,top,width,task?95:70,ink,12);
+    txt(introPlan.title,left+15,top+25,17,white,"left",700);
+    txt(next,left+15,top+51,15,white,"left");
+    mapButton(left+width-78,top+7,68,31,"GPS  R",guideOpening);
+    if(task){
+      const label=task.step ? Math.ceil(task.left)+" s jäänud" : "F või G  Istu autosse";
+      txt(label+"  ·  Q Loobu",left+15,top+76,14,"#afd2dd","left");
+    }
+  }
+  function useRealPlane(){
+    if(flight){leaveRealPlane();return true;}
+    if(boat||driving||drive||s.realOpening||s.realPhoto||roadTask()||wrongKeyTask()||s.realTaxi)return false;
+    if(!airfield?.near(x,z))return false;
+    flight={...airfield,point:[x,z]};
+    zoom=11;
+    changed=true;
+    notice="W gaas · S pidur · tühik üles · Shift alla · F välju";
+    return true;
+  }
+  function leaveRealPlane(force=false){
+    const out=flight.exit();
+    if(!out&&!force){notice="Maandu ja peatu enne väljumist.";return;}
+    if(out){flight.park();[x,z]=out;}
+    else{flight.reset();[x,z]=flight.point;}
+    flight=null;
+    zoom=0;
+    changed=true;
+    notice="";
+  }
+  function moveRealPlane(dt){
+    const b=prefs.bindings.car, plane=flight.plane;
+    const held=(...keys)=>keys.some(key=>keysDown.has(key));
+    const turn=Number(held(b.right,"arrowright"))-Number(held(b.left,"arrowleft"));
+    const up=Number(held(" ","arrowup"))-Number(held("shift","arrowdown"));
+    const problem=flight.tick(turn,up,held(b.accelerate),held(b.reverse),dt,s.islandSeconds||0);
+    if(problem){notice=problem;leaveRealPlane(true);notice=problem;return;}
+    travelledMetres+=Math.hypot(x-plane.x,z-plane.z);
+    [x,z,angle]=[plane.x,plane.z,plane.heading];
+    changed=true;
+  }
+  function useRealBoat(){
+    if(boat){leaveRealBoat();return true;}
+    if(driving||drive||s.realOpening||s.realPhoto||roadTask()||wrongKeyTask()||s.realTaxi)return false;
+    const candidate=sea.near(x,z);
+    if(!candidate)return false;
+    boat=candidate;
+    [x,z,angle]=[boat.x,boat.z,boat.heading];
+    zoom=11;
+    changed=true;
+    notice=boat.name+" · F kaldale";
+    return true;
+  }
+  function leaveRealBoat(force=false){
+    if(!force&&Math.abs(boat.speed)>1.5){notice="Peatu enne kaldale astumist.";return;}
+    const shore=sea.shore(boat);
+    if(!shore&&!force){notice="Sõida kaldale lähemale.";return;}
+    if(shore)boat.point=shore;
+    else{
+      [boat.x,boat.z,boat.heading]=boat.start;
+      boat.point=boat.home.slice();
+    }
+    [x,z]=boat.point;
+    boat.speed=boat.slip=boat.roll=boat.throttle=0;
+    fishing.stop();
+    boat=null;
+    zoom=0;
+    changed=true;
+    notice="";
+  }
+  function moveRealBoat(dt){
+    const b=prefs.bindings.car;
+    const held=(binding,alternate)=>keysDown.has(binding)||keysDown.has(alternate);
+    const turn=Number(held(b.right,"arrowright"))-Number(held(b.left,"arrowleft"));
+    const gas=Number(held(b.accelerate,"arrowup"))-Number(held(b.reverse,"arrowdown"));
+    navigateBoat(boat,turn,gas,keysDown.has("shift"),keysDown.has(b.handbrake),dt,
+      sea.water,(a,b)=>sea.blocked(a,b,boat),false);
+    const distance=Math.hypot(x-boat.x,z-boat.z);
+    if(distance||turn)changed=true;
+    travelledMetres+=distance;
+    [x,z,angle]=[boat.x,boat.z,boat.heading];
+    const result=fishing.tick(boat,dt,s.islandSeconds||0);
+    if(result)notice=result;
+  }
+  function activeCar(){
+    if(openingAvailable()&&s.realOpening)return openingActors.car;
+    if(wrongKeyTask()?.step>0)return keyActors.car;
+    return car;
+  }
+  function saveRealFuel(){
+    if(!realFuelDirty)return;
+    realFuelDirty=false;
+    save();
+  }
+  function realFuelStation(){
+    let station=null,distance=Infinity;
+    for(const row of fuelStations){
+      const d=Math.hypot(x-row.point[0],z-row.point[1]);
+      if(d<distance){station=row;distance=d;}
+    }
+    return {station,distance};
+  }
+  function realFuelService(){
+    if(!driving||Math.abs(speed)>.5){notice="Tankimiseks peatu autoga.";return;}
+    const vehicle=activeCar(), kind=carClass(vehicle);
+    if(!kind)return;
+    const before=fuelLeft(vehicle), available=realFuelStation();
+    if(available.station&&available.distance<=18){
+      const need=kind.tank-before, litres=Math.min(need,purse()/economy.fuel);
+      if(need<.3){notice="Paak on täis.";return;}
+      if(litres<.3){notice="Tankimiseks jääb raha puudu.";return;}
+      const paid=spend(litres*economy.fuel);
+      setFuel(before+litres,vehicle);
+      notice=available.station.name+" · Tangitud "+metres.format(litres)+" l · "+paid+" €.";
+      bell();
+      save();
+    }else if(before<=0){
+      const paid=spend(economy.canister.price);
+      setFuel(economy.canister.litres,vehicle);
+      notice="Kütusekanister · "+economy.canister.litres+" l · "+paid+" €.";
+      bell();
+      save();
+    }else if(available.station){
+      guide(available.station);
+      notice="Lähim tankla · "+available.station.name;
+    }
+  }
+  function burnRealFuel(vehicle,spec,dt){
+    const before=fuelLeft(vehicle);
+    if(!before||!dt)return;
+    const load=driven.handbrake||speed*driven.gas<0?0:Math.abs(driven.gas)*driven.motor.rev;
+    const left=before-fuelUsed(spec,load,dt);
+    setFuel(left,vehicle);
+    realFuelDirty=true;
+    const low=carClass(vehicle).tank*.12;
+    if(left<=0)notice="Paak on tühi. Vajuta 9 kütusekanistri tellimiseks.";
+    else if(before>low&&left<=low)notice="Kütus hakkab otsa saama. 9 näitab lähimat tanklat.";
+  }
+  function realCarAudio(car){
+    if(boat&&!search&&!document.hidden){
+      engineSound({car:boat.obj,spec:null,rpm:.22+boat.throttle*.68,tone:.75});
+      vehicleSounds.quiet();
+      return;
+    }
+    if(search||!driving||document.hidden){
+      engineSound(null);
+      vehicleSounds.quiet();
+      return;
+    }
+    const spec=carSpec(car), motor=driven.motor;
+    const running=spec&&driven.car===car&&motor.car===car;
+    const cutoff=(s.damage?.[car.userData.look?.[1]]||0)>=100||fuelLeft(car)<=0;
+    const roadSpeed=Math.hypot(speed,running?driven.ride.side:0)*3.6;
+    const state={car,spec,cutoff,speed:roadSpeed,
+      rpm:spec?(running?Math.max(820,motor.rev*spec.redline):820):twoWheelRev(null,Math.abs(speed)),
+      gear:speed<-.1?-1:(running?motor.gear+1:1),
+      handbrake:!!(running&&driven.handbrake),brake:running&&speed*driven.gas<0?1:0,
+      ground:running?driven.ground:null,
+      pull:!!(running&&driven.gas>0&&!motor.change),
+      slipAngle:running&&Math.abs(speed)>1?Math.atan2(driven.ride.side,Math.abs(speed)):0};
+    engineSound(state);
+    vehicleSounds.tick(state);
+  }
   function move(dt){
-    const turn=Number(keysDown.has("d")||keysDown.has("arrowright"))-Number(keysDown.has("a")||keysDown.has("arrowleft"));
-    const gas=Number(keysDown.has("w")||keysDown.has("arrowup"))-Number(keysDown.has("s")||keysDown.has("arrowdown"));
+    const bindings=prefs.bindings[driving?"car":"walk"];
+    const held=(binding,alternate)=>keysDown.has(binding)||keysDown.has(alternate);
+    const turn=Number(held(bindings.right,"arrowright"))-Number(held(bindings.left,"arrowleft"));
+    const gas=Number(held(bindings.forward??bindings.accelerate,"arrowup"))-
+      Number(held(bindings.back??bindings.reverse,"arrowdown"));
     if(turn||gas){notice="";beaconView=false;}
+    let lateral=0;
     if(driving){
-      speed=Math.max(-8,Math.min(32,speed+gas*dt*(gas*speed<0?14:6)));
-      if(!gas||keysDown.has(" "))speed*=Math.exp(-dt*(keysDown.has(" ")?7:1.2));
-      angle+=turn*dt*Math.max(-1,Math.min(1,speed/3))*1.6/(1+.032*Math.abs(speed));
+      const car=activeCar(),spec=carSpec(car), brake=keysDown.has(bindings.handbrake);
+      const steering=turn*prefs.steering*(prefs.invert?-1:1);
+      if(spec){
+        if(!speed||driven.car!==car){
+          Object.assign(driven.ride,{side:0,spin:0,push:0});
+          driven.steerNow=0;
+        }
+        const name=roads.surfaceAt(x,z),type=surfaceTypes[name],parts=buildOf(car)||{};
+        const grip=type.grip*(1-(snowNow[0]?type.snow:type.rain*wetness.value));
+        fitParts(parts,s.tune,driven.tuning);
+        Object.assign(driven,{car,velocity:speed,yaw:angle,handbrake:brake,empty:fuelLeft(car)<=0,
+          health:1-(s.damage?.[car.userData.look?.[1]]||0)*.007,drift:keysDown.has("shift")||parts.diff,
+          ground:{name,grip,slow:type.slow,loose:1-type.grip}});
+        integrateFourWheels(spec,steering,gas,dt,driven);
+        speed=driven.velocity;
+        angle=driven.yaw;
+        lateral=driven.ride.side;
+        burnRealFuel(car,spec,dt);
+      }else{
+        speed=Math.max(-8,Math.min(32,speed+gas*dt*(gas*speed<0?14:6)));
+        if(!gas||brake)speed*=Math.exp(-dt*(brake?7:1.2));
+        angle+=steering*dt*Math.max(-1,Math.min(1,speed/3))*1.6/(1+.032*Math.abs(speed));
+      }
     }else{
       angle+=turn*dt*1.95;
-      speed=gas*(keysDown.has("shift")?6.2:2.1);
+      speed=gas*(keysDown.has(bindings.sprint)?6.2:2.1)*(coffee>0?1.18:1);
     }
     if (turn) changed = true;
-    if(!speed)return;
+    if(!dt||(!speed&&!lateral))return;
     const fromX = x, fromZ = z;
-    const n=Math.ceil(Math.abs(speed*dt)/.34), d=speed*dt/n;
-    const dx=Math.sin(angle)*d,dz=-Math.cos(angle)*d,r=driving?1.18:.38;
+    const n=Math.ceil(Math.hypot(speed,lateral)*dt/.34), h=dt/n;
+    const dx=(Math.sin(angle)*speed+Math.cos(angle)*lateral)*h,
+      dz=(-Math.cos(angle)*speed+Math.sin(angle)*lateral)*h,r=driving?1.18:.38;
+    const parked=openingAvailable()?s.realOpening?.parked:wrongKeyTask()?.parked;
+    const free=(a,b)=>canStand(a,b,r)&&!roadTraffic.blocks(a,b,r)&&
+      (driving||!parked||Math.hypot(a-parked[0],b-parked[1])>2);
     for(let i=0;i<n;i++){
-      if(canStand(x+dx,z+dz,r) && !roadTraffic.blocks(x+dx,z+dz,r)){x+=dx;z+=dz;}
-      else if(!driving&&dx&&canStand(x+dx,z,r)&&!roadTraffic.blocks(x+dx,z,r))x+=dx;
-      else if(!driving&&dz&&canStand(x,z+dz,r)&&!roadTraffic.blocks(x,z+dz,r))z+=dz;
-      else {speed=0;break;}
+      if(free(x+dx,z+dz)){x+=dx;z+=dz;}
+      else if(!driving&&dx&&free(x+dx,z))x+=dx;
+      else if(!driving&&dz&&free(x,z+dz))z+=dz;
+      else {if(driving)taxiImpact(Math.abs(speed));speed=0;break;}
     }
     const moved = Math.hypot(x - fromX, z - fromZ);
+    wheelTravel=driving&&speed<0?-moved:moved;
     if (moved) {
       travelledMetres += moved;
       changed = true;
@@ -23840,51 +25530,133 @@ const realIsland = (() => {
       txt(failure||"Laadin Hiiumaa hooneid…",w/2,h/2,23,"#fff","center",700);
       return;
     }
-    if(!search){move(dt);roadTraffic.tick(dt,x,z,driving);}
+    if(!search){
+      coffee=Math.max(0,coffee-dt);
+      if(boat)moveRealBoat(dt);
+      else if(flight)moveRealPlane(dt);
+      else{
+        move(dt);
+        roadTraffic.tick(dt,x,z,driving);
+        checkOpening(dt);
+        checkRoadJob(dt);
+        checkWrongKey(dt);
+        checkTaxi(dt);
+      }
+    }
     followCourse();
-    if (now >= saveAt && changed) {
+    if ((s.islandSeconds||0)>weatherSaved+5)changed=true;
+    if (now >= saveAt && (changed || roadTask() || wrongKeyTask() || s.realTaxi)) {
       saveAt = now + 5000;
-      save();
+      rememberRoadTask();
+      rememberWrongKey();
+      rememberTaxi();
+      saveRealFuel();
+      saveView();
     }
     roads.update(x,z,dt);houses.update(x,z);woods.update(x,z);
     shops.update(x,z,dt);
     posti.tick(x,z);
     if(Math.abs(x)<180 && Math.abs(z)<240)square(dt);
     const dx=Math.sin(angle), dz=-Math.cos(angle);
-    if(!sun.shadow.map||Math.abs(x-sun.target.position.x)>18||Math.abs(z-sun.target.position.z)>18){
-      sun.target.position.set(x,0,z);
-      sun.position.set(x-80,125,z+62);
-      sun.shadow.needsUpdate=true;
-    }
     const overhead=T.MathUtils.smoothstep(zoom,30,80);
     const distance=zoom*(1-.4*overhead);
     const y=1.69+zoom*(.59+.41*overhead);
-    eye.position.set(x-dx*distance,y,z-dz*distance);
+    const cameraX=x-dx*distance,cameraZ=z-dz*distance;
+    eye.position.set(cameraX,Math.max(heightAt(x,z)+y,heightAt(cameraX,cameraZ)+1.4),cameraZ);
     const raised=T.MathUtils.smoothstep(zoom,0,6);
     const beacon=beaconView?T.MathUtils.smoothstep(zoom,6,16):0;
     const ahead=10+8*raised+14*beacon;
-    eye.lookAt(x+dx*ahead,1.55*(1-raised)+19*beacon,z+dz*ahead);
+    const targetX=x+dx*ahead,targetZ=z+dz*ahead;
+    eye.lookAt(targetX,heightAt(targetX,targetZ)+1.55*(1-raised)+19*beacon,targetZ);
+    if(flight){
+      const {alt}=flight.plane, back=x-dx*14, side=z-dz*14;
+      eye.position.set(back,Math.max(alt+4,heightAt(back,side)+1.4),side);
+      eye.lookAt(x+dx*8,alt+1,z+dz*8);
+    }
     if(eye.aspect!==w/h){eye.aspect=w/h;eye.updateProjectionMatrix();}
-    car.visible=driving&&zoom>1;
-    car.position.set(x,.12,z);car.rotation.set(0,-angle,0);
+    // The full-size camera uses the same weather and day as the campaign.
+    atmosphereTick(search?0:dt,eye);
+    const campaignSun=scene.userData.sun;
+    sun.color.copy(campaignSun.color);
+    sun.intensity=campaignSun.intensity*2.1/4.6;
+    hemisphere.intensity=T.MathUtils.lerp(.18,1.18,dome.material.uniforms.daylight.value);
+    if(!sun.shadow.map||now>=lightAt||Math.abs(x-sun.target.position.x)>18||Math.abs(z-sun.target.position.z)>18){
+      sun.position.subVectors(campaignSun.position,campaignSun.target.position).normalize().multiplyScalar(148);
+      sun.target.position.set(x,heightAt(x,z),z);
+      sun.position.add(sun.target.position);
+      sun.shadow.needsUpdate=true;
+      lightAt=now+800;
+    }
+    for(const {clone,source} of weatherMeshes)clone.visible=source.visible;
+    const available=openingAvailable(), story=available?s.realOpening:null;
+    openingActors.update(available,story,x,z,driving);
+    showStoryActors();
+    const playerCar=activeCar();
+    car.visible=false;
+    if(driving){
+      playerCar.visible=zoom>1;
+      playerCar.rotation.y=-angle;
+      groundRealCar(playerCar,x,z,dx,dz,heightAt,.12);
+      turnWheels(playerCar,search?0:wheelTravel,driven.steerNow*.5);
+      wheelTravel=0;
+    }
+    realCarAudio(playerCar);
     renderer.domElement.style.display="block";
     dome.position.copy(eye.position);
     dome.children[0].visible=scene.userData.sky.children[0].visible;
     area.fog.color.copy(scene.fog.color);
+    area.fog.density=Math.max(.0029,scene.fog.density-.0013);
+    for(const one of sea.boats)poseBoat(one,s.islandSeconds||0,0);
     renderer.render(area,eye);
     const ink="#102b37ed",white="#fff8e9";
-    box(18,18,376,102,ink,13);
+    box(18,18,376,124,ink,13);
     txt("1:1   /   "+focus.slice(0,29),34,48,20,white,"left",700);
     txt((58.9975-z/111400).toFixed(5)+"° N   "+(22.74703+x/57470).toFixed(5)+"° E",34,77,16,"#b7d9de","left");
     const height=elevation.at(x,z), altitude=height===null ? "" : "  ·  Maapind " + metres.format(height) + " m";
     txt("Läbitud " + km.format(travelledMetres / 1000) + " km" + altitude,34,102,15,white,"left",600);
-    mapButton(w-284,22,126,42,"Otsi   /",find);
+    txt(islandTime(),34,124,14,"#afd2dd","left",600);
+    const searchKey=boundGameKey(driving||boat?"car":"walk","/")==="/";
+    mapButton(w-284,22,126,42,searchKey?"Otsi   /":"Otsi",find);
     mapButton(w-146,22,124,42,returnToMenu ? "Menüü  Esc" : "Kaart  Esc",close);
     box(18,h-86,Math.min(850,w-36),65,ink,12);
-    txt((driving?Math.round(Math.abs(speed)*3.6)+" km/h":"Jalgsi")+"    WASD  Liigu     G  "+(driving?"Välju":"Auto")+"     H  Hoone    F1  Vaade    Hiireratas  Kõrgus    Home  Keskväljak",32,h-59,16,white,"left",600);
+    const controls=flight
+      ? "Lennuk · "+Math.round(flight.plane.speed*3.6)+" km/h · "+Math.round(flight.plane.alt-heightAt(x,z))+" m    W gaas  S pidur  Tühik üles  Shift alla  F Välju"
+      : boat
+      ? boat.name+" · "+Math.round(Math.abs(boat.speed)*3.6)+" km/h    "+movementLabel("car")+"  Sõida     F  Kaldale"
+      : (driving?Math.round(Math.abs(speed)*3.6)+" km/h":"Jalgsi")+"    "+movementLabel(driving?"car":"walk")+
+        "  Liigu     G  "+(driving?"Välju":"Auto")+"     H  Hoone    F1  Vaade    Hiireratas  Kõrgus    Home  Keskväljak";
+    txt(controls,32,h-59,16,white,"left",600);
     txt(notice||"© OpenStreetMapi kaastöölised · ODbL 1.0 · Protomaps     Enamiku majade kõrgus on hinnanguline",32,h-35,14,"#afd2dd","left");
+    if(!search&&s.realTaxi)taxiHud(w,ink,white);
+    else if(!search){
+      openingHud(w,ink,white);
+      if(roadJobAvailable())roadJobHud(w,ink,white);
+      if(wrongKeyAvailable())wrongKeyHud(w,ink,white);
+      if(photoAvailable()){
+        const width=Math.min(375,w-36), left=w-width-18, top=73;
+        const step=s.realPhoto, next=step ? photoPlan.steps[step-1].text : "Räägi Velloga Pika Maja juures";
+        box(left,top,width,70,ink,12);
+        txt(photoPlan.title,left+14,top+22,16,white,"left",750);
+        txt((photoNearby()?"E  ":"")+next,left+14,top+48,14,white,"left",650);
+        mapButton(left+width-73,top+6,63,29,"GPS  R",()=>guide(photoTarget()));
+      }
+      if(boat&&fishing.active()){
+        const [title,detail]=fishing.status(boat), left=Math.max(18,w-349);
+        box(left,73,331,68,ink,12);
+        txt(title,left+14,97,16,white,"left",750);
+        txt(detail+"  ·  Q Loobu",left+14,123,14,white,"left",650);
+      }
+      else if(boat&&Math.hypot(boat.x-boat.start[0],boat.z-boat.start[1])<12)
+        txt("E  Mine võrkudele",w/2,h-106,16,white,"center",700);
+      const berth=!driving&&!boat&&sea.near(x,z);
+      if(berth)txt("F  "+berth.name,w/2,h-106,16,white,"center",700);
+      if(!boat&&realShopHere())txt("E  "+realShopPrompt(),w/2,h-106,16,white,"center",700);
+      if(driving&&realFuelStation().distance<=18)txt("9  Tangi",w/2,h-106,16,white,"center",700);
+      if(driving&&taxiNearStop()&&!s.realOpening&&!s.realPhoto&&!roadTask()&&!wrongKeyTask())
+        txt("E  Võta taksoklient peale",w/2,h-106,16,white,"center",700);
+    }
     if (course && !search) {
-      const top = 130, width = Math.min(430,w-36);
+      const top = 152, width = Math.min(430,w-36);
       box(18,top,width,69,ink,12);
       txt(course.name.slice(0,26),34,top+24,16,white,"left",700);
       const next = course.offRoute ? "Leia lähim marsruudijoon" :
@@ -23900,11 +25672,11 @@ const realIsland = (() => {
     }
     if(search){
       const start=Math.max(0,index-6), end=Math.min(start+7,rows.length);
-      box(18,130,475,104+(end-start)*42,ink,14);
-      txt(query+"▏",35,166,21,white,"left",600);
-      txt(notice||"Kohanimi või koordinaadid · Enter vaata · Shift+Enter GPS",35,195,14,"#bedee1","left");
+      box(18,152,475,104+(end-start)*42,ink,14);
+      txt(query+"▏",35,188,21,white,"left",600);
+      txt(notice||"Kohanimi või koordinaadid · Enter vaata · Shift+Enter GPS",35,217,14,"#bedee1","left");
       for(let i=start;i<end;i++){
-        const row=rows[i], top=210+42*(i-start);
+        const row=rows[i], top=232+42*(i-start);
         if(i===index)box(29,top,451,39,"#215a66",6);
         txt(row.name.slice(0,35),40,top+26,17,white,"left",600);
         mapButtons.push([29,top,384,39,()=>jump(row)]);
@@ -23912,7 +25684,7 @@ const realIsland = (() => {
       }
     }
   }
-  return {enter,close,draw,get active(){return active;},get ready(){return ready;}};
+  return {enter,close,draw,backupView,replaceBackupView,get active(){return active;},get ready(){return ready;}};
 })();
 
 // Driving jobs: taxi tips, fragile courier loads, time trials and stunt jumps.
@@ -24673,25 +26445,49 @@ function flyPlane(turn, dt) {
   const c = craft, steps = Math.ceil(dt * 120 - 1e-6);
   for (let i = 0; i < steps && craft === c && !c.wreck; i++) flyStep(turn, dt / steps);
 }
+const compactFlightGround={
+  ground:(x,z)=>ground(x,z), dryGround:(x,z)=>dryGround(x,z), get level(){return SEA;},
+  pavedAt:(x,z)=>Math.abs(x-runway[0])<runway[2]&&Math.abs(z-runway[1])<runway[3],
+  obstacle(x,z,y,speed,airborne){
+    if(!airborne)return blocked(x,z)||(Math.abs(speed)>6&&treeAt(x,z,y));
+    const tall=landmarks.some(one=>one.icon==="A"&&Math.hypot(one.at[0]-x,one.at[1]-z)<5)||
+      Math.hypot(places[4][0]-x,places[4][1]-z)<7?18:6.5;
+    const over=y-ground(x,z)-.07;
+    return (over<tall&&blocked(x,z))||(over<14&&treeAt(x,z,y+.6));
+  },
+  trouble:craftTrouble,
+  landed(c,sink,long){
+    const runwayHit=Math.abs(c.x-runway[0])<runway[2]+6&&Math.abs(c.z-runway[1])<runway[3]+3;
+    if (runwayHit && long && !errand) {
+      const soft = sink > -2.2;
+      if (soft) s.money += economy.mail.softLanding;
+      banner = { top: soft ? "Sujuv maandumine" : "Maandusid Kärdlas", low: soft ? "Reisijad plaksutavad  •  +" + economy.mail.softLanding + " €" : "Järgmine kord pehmemalt", until: clock + 4 };
+    }
+  },
+};
 function flyStep(turn, dt) {
-  const c = craft, up = +!!(keys[" "] || keys.arrowup) - +!!(keys.shift || keys.arrowdown);
-  c.throttle = Math.max(0, Math.min(1, c.throttle + (+!!keys.w - +!!keys.s) * dt * 0.75));
+  const up = Number(!!(keys[" "] || keys.arrowup)) - Number(!!(keys.shift || keys.arrowdown));
+  navigatePlane(craft,turn,up,!!keys.w,!!keys.s,dt,compactFlightGround);
+}
+function navigatePlane(c,turn,up,accelerate,brake,dt,surface){
+  const {ground,dryGround,level,pavedAt,obstacle,trouble,landed}=surface;
+  c.throttle = Math.max(0, Math.min(1, c.throttle + (Number(accelerate) - Number(brake)) * dt * 0.75));
   c.power += (c.throttle - c.power) * (1 - Math.exp(-dt * 1.3));
   // The propeller pulls less the faster it flies. At idle it brakes, which keeps landings short.
   const pull = c.power * (ultralight.thrust / ultralight.mass) * (1 - c.speed * 0.0065), drag = c.speed * c.speed * 0.0008 + 1.5 * (1 - c.power) ** 2;
   const floor = ground(c.x, c.z) + 0.07;
   if (!c.air) {
     // Rolling. S brakes, then backs away slowly from whatever is in the way.
-    const paved = Math.abs(c.x - runway[0]) < runway[2] && Math.abs(c.z - runway[1]) < runway[3];
-    if (keys.s && !c.throttle && c.speed <= 0) c.speed = Math.max(-2.5, c.speed - dt * 2);
+    const paved = pavedAt(c.x,c.z);
+    if (brake && !c.throttle && c.speed <= 0) c.speed = Math.max(-2.5, c.speed - dt * 2);
     else {
-      const rest = (drag + (paved ? 0.2 : 0.9) + (keys.s ? 6.5 : 0)) * dt, next = c.speed + pull * dt;
+      const rest = (drag + (paved ? 0.2 : 0.9) + (brake ? 6.5 : 0)) * dt, next = c.speed + pull * dt;
       c.speed = Math.sign(next) * Math.max(0, Math.abs(next) - rest);
     }
     c.heading += turn * dt * Math.min(1.1, Math.abs(c.speed) * 0.22) * (c.speed < 0 ? -1 : 1);
     const x = c.x + sin(c.heading) * c.speed * dt, z = c.z - cos(c.heading) * c.speed * dt;
-    if (!dryGround(x, z) || blocked(x, z) || (Math.abs(c.speed) > 6 && treeAt(x, z, floor + 1))) {
-      if (Math.abs(c.speed) > 13) return craftTrouble("Lendasid vastu takistust");
+    if (!dryGround(x, z) || obstacle(x, z, floor + 1, c.speed, false)) {
+      if (Math.abs(c.speed) > 13) return trouble("Lendasid vastu takistust");
       c.speed = c.throttle = c.power = 0;
     } else [c.x, c.z] = [x, z];
     c.alt = ground(c.x, c.z) + 0.07;
@@ -24709,7 +26505,7 @@ function flyStep(turn, dt) {
   }
   c.air += dt;
   // Holding S after the throttle has closed lowers the flaps, but never slows the plane into a stall.
-  const flaps = keys.s && !c.throttle && c.speed > c.lift + 1 ? 3 : 0;
+  const flaps = brake && !c.throttle && c.speed > c.lift + 1 ? 3 : 0;
   const stall = Math.min(1, Math.max(0, c.stall - c.speed) / 3);
   // With full throttle and no other key it still climbs clear of the ground.
   // Otherwise a slow plane lowers its own nose and glides, so letting go of the keys is safe.
@@ -24733,39 +26529,37 @@ function flyStep(turn, dt) {
   flyAir(c, { pitch, roll }, c.power, dt);
   if (flaps && c.vel) c.speed = c.was[0] = c.speed - flaps * dt, c.vel.setLength(c.speed), c.vy = c.was[1] = c.vel.y;
   const land = ground(c.x, c.z) + 0.07, over = c.alt - land;
-  if (!dryGround(c.x, c.z) && c.alt < SEA + 0.7) return craftTrouble("Lendasid merre");
-  const tall = landmarks.some((one) => one.icon === "A" && Math.hypot(one.at[0] - c.x, one.at[1] - c.z) < 5) || Math.hypot(places[4][0] - c.x, places[4][1] - c.z) < 7 ? 18 : 6.5;
-  if ((over < tall && blocked(c.x, c.z)) || (over < 14 && treeAt(c.x, c.z, c.alt + 0.6)))
-    return craftTrouble("Lendasid vastu takistust");
+  if (!dryGround(c.x, c.z) && c.alt < level + 0.7) return trouble("Lendasid merre");
+  if (obstacle(c.x,c.z,c.alt,c.speed,true))
+    return trouble("Lendasid vastu takistust");
   if (over > 0) return;
   // Touchdown. The slope counts: flying into a hillside is not a landing.
   const sink = c.vy - (land - floor) / dt;
-  if (sink < -6.5 || Math.abs(c.roll) > 0.6) return craftTrouble("Liiga kõva maandumine");
-  const long = c.air > 30, runwayHit = Math.abs(c.x - runway[0]) < runway[2] + 6 && Math.abs(c.z - runway[1]) < runway[3] + 3;
+  if (sink < -6.5 || Math.abs(c.roll) > 0.6) return trouble("Liiga kõva maandumine");
+  const long = c.air > 30;
   c.alt = land;
   c.air = c.vy = 0;
-  if (runwayHit && long && !errand) {
-    const soft = sink > -2.2;
-    if (soft) s.money += economy.mail.softLanding;
-    banner = { top: soft ? "Sujuv maandumine" : "Maandusid Kärdlas", low: soft ? "Reisijad plaksutavad  •  +" + economy.mail.softLanding + " €" : "Järgmine kord pehmemalt", until: clock + 4 };
-  }
+  landed(c,sink,long);
 }
 function sailBoat(turn, dt) {
-  const c = craft, gas = +!!(keys.w || keys.arrowup) - +!!(keys.s || keys.arrowdown);
-  const goal = gas > 0 ? c.top * (keys.shift ? 1.35 : 1) : gas < 0 ? -4 : 0;
-  c.throttle += ((gas ? 0.75 + 0.25 * !!keys.shift : 0) - c.throttle) * Math.min(1, dt * 4);
+  const gas = +!!(keys.w || keys.arrowup) - +!!(keys.s || keys.arrowdown);
+  navigateBoat(craft,turn,gas,!!keys.shift,!!keys[" "],dt,afloat,ferryAt);
+}
+function navigateBoat(c,turn,gas,boost,brake,dt,water,blocked,escapeInvalid=true) {
+  const goal = gas > 0 ? c.top * (boost ? 1.35 : 1) : gas < 0 ? -4 : 0;
+  c.throttle += ((gas ? 0.75 + 0.25 * boost : 0) - c.throttle) * Math.min(1, dt * 4);
   c.speed += (goal - c.speed) * Math.min(1, dt * (gas < 0 && c.speed > 0 ? 1.6 : gas ? 0.7 : 0.45));
-  if (keys[" "]) c.speed *= Math.exp(-dt * 1.5);
+  if (brake) c.speed *= Math.exp(-dt * 1.5);
   const before = c.heading;
   c.heading += turn * dt * 1.25 * Math.min(1, Math.max(Math.abs(c.speed) / 7, gas ? 0.35 : 0)) * (c.speed < 0 ? -1 : 1);
   // The hull keeps sliding the old way for a moment.
   c.slip = (c.slip - (c.heading - before) * c.speed) * Math.exp(-dt * 1.9);
   c.roll += (turn * Math.min(1, Math.abs(c.speed) / 12) * 0.26 - c.roll) * Math.min(1, dt * 3);
   const u = sin(c.heading) * c.speed + cos(c.heading) * c.slip, v = -cos(c.heading) * c.speed + sin(c.heading) * c.slip;
-  const free = (x, z) => afloat(x + sin(c.heading) * 1.5, z - cos(c.heading) * 1.5) && afloat(x, z) && !ferryAt(x, z);
+  const free = (x, z) => water(x + sin(c.heading) * 1.5, z - cos(c.heading) * 1.5) && water(x, z) && !blocked(x, z);
   const x = c.x + u * dt, z = c.z + v * dt;
-  if (free(x, z) || !free(c.x, c.z)) {
-    if (afloat(x, z)) [c.x, c.z] = [x, z];
+  if (free(x, z) || (escapeInvalid&&!free(c.x, c.z))) {
+    if (water(x, z)) [c.x, c.z] = [x, z];
     else c.speed *= -0.2;
   } else if (free(x, c.z)) { c.x = x; c.speed *= Math.exp(-dt * 2); c.slip = 0; }
   else if (free(c.x, z)) { c.z = z; c.speed *= Math.exp(-dt * 2); c.slip = 0; }
@@ -24900,27 +26694,34 @@ function finishErrand(pay, top) {
 }
 
 // ---- Every frame: place the models, the hero and the camera ----
+function poseBoat(one, time, level) {
+  const {obj}=one;
+  obj.rotation.order="YXZ";
+  const plane = Math.min(1, Math.abs(one.speed) / 14), chop = 0.02 + plane * 0.035;
+  obj.position.set(one.x, level + 0.1 + plane * 0.16 + sin(time * 1.6 + one.start[0]) * 0.05 + sin(time * (4 + plane * 5)) * chop * plane, one.z);
+  obj.rotation.set(plane * 0.085 * Math.sign(one.speed) + sin(time * 1.2 + one.start[1]) * 0.018, -one.heading, -one.roll + sin(time * 0.95 + one.start[0]) * 0.03);
+}
 function poseCraft(one, dt) {
   const { obj } = one;
   obj.rotation.order = "YXZ";
-  if (one.kind === "boat") {
-    const plane = Math.min(1, Math.abs(one.speed) / 14), chop = 0.02 + plane * 0.035;
-    obj.position.set(one.x, SEA + 0.1 + plane * 0.16 + sin(clock * 1.6 + one.start[0]) * 0.05 + sin(clock * (4 + plane * 5)) * chop * plane, one.z);
-    obj.rotation.set(plane * 0.085 * Math.sign(one.speed) + sin(clock * 1.2 + one.start[1]) * 0.018, -one.heading, -one.roll + sin(clock * 0.95 + one.start[0]) * 0.03);
-    return;
-  }
+  if (one.kind === "boat") return poseBoat(one,clock,SEA);
+  posePlane(one,dt,craft===one,!!keys.s,clock);
+}
+function posePlane(one,dt,on,braking,time){
+  const {obj}=one;
+  obj.rotation.order="YXZ";
   obj.position.set(one.x, one.alt, one.z);
   obj.rotation.set(one.pitch, -one.heading, -one.roll);
-  const { prop, blur, beacon, aileronL, aileronR, elevator, rudder, flapL, flapR } = obj.userData, on = craft === one;
+  const { prop, blur, beacon, aileronL, aileronR, elevator, rudder, flapL, flapR } = obj.userData;
   const move = on && one.air && one.controls || { aileron: 0, elevator: 0, rudder: 0 };
   aileronL.rotation.x = move.aileron * 0.35;
   aileronR.rotation.x = -move.aileron * 0.35;
   elevator.rotation.x = -move.elevator * 0.4;
   rudder.rotation.y = move.rudder * 0.4;
-  flapL.rotation.x = flapR.rotation.x = on && keys.s && !one.throttle ? 0.5 : 0;
+  flapL.rotation.x = flapR.rotation.x = on && braking && !one.throttle ? 0.5 : 0;
   prop.rotation.z += dt * (on ? 9 + one.power * 60 : 0);
   blur.visible = on && one.power > 0.15;
-  beacon.visible = on && Math.floor(clock * 2.2) % 2 === 0;
+  beacon.visible = on && Math.floor(time * 2.2) % 2 === 0;
 }
 function updateWake(dt) {
   const c = craft?.kind === "boat" ? craft : null;
@@ -26464,7 +28265,7 @@ const vehicleSounds = (() => {
   let graph, carBefore, gearBefore, brakeBefore, observed = false;
   const signalBefore = [undefined, undefined];
   const surface = {}, clamp = (n) => Math.max(0, Math.min(1, n));
-  const paused = () => document.hidden || mapOpen || book.open || optionsPanel.open || workPanel || aid.open;
+  const paused = (onRealMap=false) => document.hidden || (mapOpen&&!onRealMap) || book.open || optionsPanel.open || workPanel || aid.open;
   function prepare() {
     try {
       if (!startAudio() || audioCtx.state !== "running") return null;
@@ -26525,8 +28326,8 @@ const vehicleSounds = (() => {
     crash: [280, 0.28, 0.30, 82, 0.18], door: [420, 0.15, 0.15, 102, 0.08],
     handbrake: [980, 0.105, 0.11, 140, 0.04], shift: [1250, 0.075, 0.085, 165, 0.03],
   };
-  function hit(kind, strength = 1) {
-    if (paused()) return;
+  function hit(kind, strength = 1, onRealMap=false) {
+    if (paused(onRealMap)) return;
     const g = prepare();
     if (!g) return;
     g.silenced = false;
@@ -26562,30 +28363,31 @@ const vehicleSounds = (() => {
     for (const lane of graph.lanes) follow(lane.gain, 0, graph.ctx.currentTime, 0.006);
     graph.silenced = true;
   }
-  function tick() {
-    if (paused()) return quiet();
-    const car = s.car && !craft && myCar && !myCar.userData.kit?.bike ? myCar : null;
-    const operable = car && carDamage() < 100;
-    const manual = operable && !route.length && motor.car === car && ride.air < 0.12;
-    const gear = manual ? telemetry.gear : null, handbrake = !!(manual && telemetry.handbrake);
-    if (observed && car !== carBefore) hit("door");
+  function tick(view) {
+    if (paused(!!view)) return quiet();
+    const car=view?view.car:s.car&&!craft&&myCar&&!myCar.userData.kit?.bike?myCar:null;
+    const operable=car&&(view?!view.cutoff:carDamage()<100);
+    const manual=operable&&(view||(!route.length&&motor.car===car&&ride.air<0.12));
+    const sample=view?view:telemetry;
+    const gear = manual ? sample.gear : null, handbrake = !!(manual && sample.handbrake);
+    if (observed && car !== carBefore) hit("door",1,!!view);
     else if (observed && car) {
-      if (gear !== null && gearBefore !== null && gear !== gearBefore) hit("shift");
-      if (handbrake && !brakeBefore) hit("handbrake");
+      if (gear !== null && gearBefore !== null && gear !== gearBefore) hit("shift",1,!!view);
+      if (handbrake && !brakeBefore) hit("handbrake",1,!!view);
     }
     observed = true;
     carBefore = car; gearBefore = gear; brakeBefore = handbrake;
     const g = car ? prepare() : graph;
     if (!g) return;
     g.silenced = false;
-    const t = g.ctx.currentTime, liveSpeed = operable ? Math.hypot(velocity, ride.side || 0) * 3.6 : 0;
+    const t = g.ctx.currentTime, liveSpeed = operable ? (view?view.speed:Math.hypot(velocity,ride.side||0)*3.6) : 0;
     // Physics can stop updating telemetry when a car is totaled or a frame is skipped.
-    const speed = manual ? Math.min(liveSpeed, telemetry.speed) : liveSpeed;
+    const speed = manual ? Math.min(liveSpeed, sample.speed) : liveSpeed;
     // The production surface blends asphalt with gravel roads and narrow forest tracks.
-    const ground = car && ride.air < 0.12 ? getSurfaceAt(s.x, s.y, surface) : null;
+    const ground = view ? view.ground : car && ride.air < 0.12 ? getSurfaceAt(s.x, s.y, surface) : null;
     const loose = ground ? clamp(ground.loose) : 0;
-    const skid = manual && ground ? clamp((Math.abs(telemetry.slipAngle) - 0.08) * 2.1 +
-      (handbrake ? 0.58 : telemetry.brake * 0.12)) * clamp(speed / 26) : 0;
+    const skid = manual && ground ? clamp((Math.abs(sample.slipAngle) - 0.08) * 2.1 +
+      (handbrake ? 0.58 : sample.brake * 0.12)) * clamp(speed / 26) : 0;
     const hard = skid * (1 - loose * 0.86);
     const fade = speed < 0.02 ? 0.006 : 0.05;
     follow(g.wind.gain, 0.068 * clamp((speed - 16) / 135) ** 1.45, t, fade);
@@ -29129,8 +30931,11 @@ function launchGame(api) {
 // A downloaded HTML file may have a different storage origin after an update.
 function exportAlbum() {
   const link = document.createElement("a");
+  const view=realIsland.backupView();
+  const data={version:1,game:s};
+  if(view)data.realMap=view;
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify({ version: 1, game: s })], {
+    new Blob([JSON.stringify(data)], {
       type: "application/json",
     }),
   );
@@ -29205,7 +31010,10 @@ function importAlbum() {
     if (!file) return;
     try {
       if (file.size > 50000) throw Error();
-      const candidate = validateAlbum(JSON.parse(await file.text()));
+      const data=JSON.parse(await file.text());
+      const candidate=validateAlbum(data);
+      const realView=savedRealMapView(data.realMap);
+      if(data.realMap!=null&&!realView)throw Error();
       if (!book.open) return;
       const main = panel(
         "VARUKOOPIA",
@@ -29219,6 +31027,7 @@ function importAlbum() {
             failDrive("");
             clearPolice();
             s = candidate;
+            realIsland.replaceBackupView(realView);
             if (renderer) wearOutfit();
             restorePrison();
             boost = 0;
@@ -30049,6 +31858,7 @@ const { setupAtmosphere, atmosphereTick, islandHour, islandTime, setWeatherMode,
     }));
     flakes.frustumCulled = false;
     scene.add(flakes);
+    scene.userData.precipitation = [drops, flakes];
 
     // A few beads kick up together on impact. Sample terrain once per hit,
     // keeping the splash fixed to the ground as the camera moves past it.
@@ -30081,17 +31891,19 @@ const { setupAtmosphere, atmosphereTick, islandHour, islandTime, setWeatherMode,
     spray.frustumCulled = false;
     scene.add(spray);
     const previous = new T.Vector3();
-    return (t, dt, daylight) => {
+    return (t, dt, daylight, islandCamera) => {
       const power = rainAmount.value;
-      flakes.visible = power > 0.01 && !!snowNow[0] && !inSalon() && !inGarage();
-      drops.visible = power > 0.01 && !snowNow[0] && !inSalon() && !inGarage();
-      spray.visible = drops.visible && !lite;
+      const outside = islandCamera || (!inSalon() && !inGarage());
+      const eye = islandCamera || camera;
+      flakes.visible = power > 0.01 && !!snowNow[0] && !!outside;
+      drops.visible = power > 0.01 && !snowNow[0] && !!outside;
+      spray.visible = drops.visible && !lite && !islandCamera;
       if (!drops.visible && !flakes.visible) return;
       uniforms.time.value = t;
       uniforms.light.value = 0.19 + daylight * 0.81;
-      uniforms.drift.value.subVectors(camera.position, previous)
+      uniforms.drift.value.subVectors(eye.position, previous)
         .divideScalar(Math.max(dt, 0.001)).clampLength(0, 32);
-      previous.copy(camera.position);
+      previous.copy(eye.position);
       geo.setDrawRange(0, (lite ? 1150 : 4600) * 2);
       if (!spray.visible) return;
       let i = 0;
@@ -30138,7 +31950,7 @@ const { setupAtmosphere, atmosphereTick, islandHour, islandTime, setWeatherMode,
       "vec3(.62,.4,.15)*fogSun",
       "vec3(.62,.4,.15)*fogSun*smoothstep(.06,.48,fogColor.g)",
     );
-    update = (dt) => {
+    update = (dt, islandCamera) => {
       const t = (s.islandSeconds = (s.islandSeconds || 0) + dt);
       const h = hour();
       const daylight = smooth(h, 3.8, 6.8) * (1 - smooth(h, 19.5, 22.5));
@@ -30195,13 +32007,13 @@ const { setupAtmosphere, atmosphereTick, islandHour, islandTime, setWeatherMode,
         (1.08 + (brightness - 1.08) * daylight) * (1 - cover * 0.78);
       nightDirection.copy(SUN).lerp(u.lunar.value, u.moonPower.value).normalize();
       sun.position.copy(sun.target.position).addScaledVector(nightDirection, 95);
-      lamps(t, 1 - daylight, cover);
-      rain(t, dt, daylight);
+      if(!islandCamera)lamps(t, 1 - daylight, cover);
+      rain(t, dt, daylight, islandCamera);
     };
     update(0);
   }
-  function atmosphereTick(dt) {
-    update?.(dt);
+  function atmosphereTick(dt, islandCamera) {
+    update?.(dt,islandCamera);
   }
   return { setupAtmosphere, atmosphereTick, islandHour: hour, islandTime, setWeatherMode, cycleWeather };
 })();
@@ -32275,7 +34087,7 @@ const webgpuLook = (() => {
       if (!prefs.gpuLook || !renderer || lite || document.hidden || mapOpen ||
           openingActive || menuOpen() || optionsPanel.open || workPanel || book.open ||
           bmwOpen || wardrobeOpen) webgpuLook.hide();
-      if (document.hidden || mapOpen || openingActive || menuOpen() || book.open) { vehicleSounds.quiet(); ambience.quiet(); }
+      if (document.hidden || (mapOpen && !realIsland.active) || openingActive || menuOpen() || book.open) { vehicleSounds.quiet(); ambience.quiet(); }
       // The island goes on around the player while a work window is open.
       else if (workPanel) { vehicleSounds.quiet(); ambience.tick(); }
       syncMouseLook();

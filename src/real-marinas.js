@@ -1,7 +1,7 @@
 // Marina positions are mapped. The small craft are scenery, not a berth register.
 // Find an open patch of sea next to shore rather than assuming a port label
 // is in the water. Keep clear of the two modelled ferry terminals.
-function addMarinas(root,T,data,roads,isDeck,views,canStand) {
+function addMarinas(root,T,data,roads,isDeck,views,canStand,workingHarbours=[]) {
   const hull=new T.BufferGeometry(), xyz=[], indices=[];
   const rail=[[-3.65,-.86],[-3,-1.12],[1.9,-1.12],[3.32,-.66],[4.32,0],[3.32,.66],[1.9,1.12],[-3,1.12],[-3.65,.86]];
   for(let i=0;i<rail.length;i++){
@@ -14,12 +14,12 @@ function addMarinas(root,T,data,roads,isDeck,views,canStand) {
   hull.setIndex(indices);hull.computeVertexNormals();
   const deck=new T.BoxGeometry(1,1,1), mast=new T.CylinderGeometry(1,1,1,8);
   const paint=new T.MeshLambertMaterial({side:T.DoubleSide});
-  const pose=new T.Object3D(),boats=[],berths=[];
+  const pose=new T.Object3D(),boats=[],berths=[],docks=new Map();
   const afloat=(x,z)=>roads.isWater(x,z)&&!isDeck(x,z);
   for(const name of data.marinas){
     if(name.startsWith("Heltermaa")||name.startsWith("Sõru"))continue;
     const [x,z]=data.names[name];
-    let best=null,score=Infinity,number=0;
+    let best=null,bestDock=null,score=Infinity,number=0;
     for(let d=0;d<=100&&number<4;d+=8)for(let k=0;k<(d?16:1)&&number<4;k++){
       const a=k*Math.PI/8, u=x+d*Math.sin(a),v=z+d*Math.cos(a);
       if(!afloat(u,v)||berths.some(([m,n])=>(m-u)**2+(n-v)**2<105))continue;
@@ -43,11 +43,16 @@ function addMarinas(root,T,data,roads,isDeck,views,canStand) {
       if(!clear)continue;
       berths.push([u,v]);
       boats.push([u,v,yaw,number++]);
-      if(d+r<score){score=d+r;best=[m,n,-yaw,27];}
+      if(d+r<score){
+        score=d+r;
+        best=[m,n,-yaw,27];
+        bestDock={x:u,z:v,point:[m,n],heading:Math.atan2(u-m,n-v)};
+      }
     }
     if(best&&!views[name])views[name]=best;
+    if(bestDock&&workingHarbours.includes(name))docks.set(name,bestDock);
   }
-  if(!boats.length)return;
+  if(!boats.length)return docks;
   const white=0xeee7d6,slate=0x304355;
   const paints=[0x235378,0x942d25,0xf5ebca,0x235348];
   // One hull and two shared meshes for every visible boat.
@@ -61,6 +66,7 @@ function addMarinas(root,T,data,roads,isDeck,views,canStand) {
     shapes.get(geometry).push([pose.matrix.clone(),new T.Color(color)]);
   }
   for(const [x,z,a,i] of boats){
+    if([...docks.values()].some(d=>d.x===x&&d.z===z))continue;
     const c=Math.cos(a),s=Math.sin(a);
     const box=(u,y,v,w,h,d,tint)=>part(deck,x+u*c+v*s,y,z-u*s+v*c,w,h,d,tint,a);
     part(hull,x,0,z,1,1,1,paints[i],a);
@@ -81,4 +87,5 @@ function addMarinas(root,T,data,roads,isDeck,views,canStand) {
     items.forEach(([matrix,color],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,color);});
     root.add(mesh);
   }
+  return docks;
 }

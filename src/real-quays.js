@@ -35,7 +35,7 @@ function buildRealQuays(root,T,roads) {
     const pos=[],uv=[],rgb=[],index=[];
     const tint=new T.Color(type?0xc7a176:0xb5b4aa),side=new T.Color(0x564f45);
     function vertex(x,h,z,u,v,c) {
-      pos.push(x,h,z);
+      pos.push(x,h+(type?0:roads.heightAt(x,z)),z);
       uv.push(u,v);
       rgb.push(c.r,c.g,c.b);
     }
@@ -56,7 +56,7 @@ function buildRealQuays(root,T,roads) {
         }
         rings.push(points);
       }
-      bounds.push({left,right,top,bottom,polygon});
+      bounds.push({left,right,top,bottom,polygon,y,type});
       const c=Math.cos(angle)/2,s=Math.sin(angle)/2;
       for(const ring of rings)for(const p of ring) {
         const x=p.x-left,z=p.y-top;
@@ -86,7 +86,8 @@ function buildRealQuays(root,T,roads) {
     root.add(mesh);
   }
 
-  function isDeck(x,z) {
+  function deckHeight(x,z) {
+    let height=null;
     for(const b of bounds) {
       if(x<b.left||x>b.right||z<b.top||z>b.bottom)continue;
       let inside=false;
@@ -94,15 +95,20 @@ function buildRealQuays(root,T,roads) {
         const a=ring[j+1],v=ring[i+1];
         if((a>z)!==(v>z)&&x<ring[j]+(ring[i]-ring[j])*(z-a)/(v-a))inside=!inside;
       }
-      if(inside)return true;
+      if(inside){
+        const level=b.y+(b.type?0:roads.heightAt(x,z));
+        height=Math.max(height??-Infinity,level);
+      }
     }
-    return false;
+    return height;
   }
+  const isDeck=(x,z)=>deckHeight(x,z)!==null;
+  isDeck.heightAt=deckHeight;
   // Mark the drop at long seaward quay edges. Skip the inland ends of
   // clipped aprons, the ferry ramps and the gangways to floating pontoons.
   const posts=[],dummy=new T.Object3D();
   function mark(x,y,z,w,h,d,yaw,color){
-    dummy.position.set(x,y,z);
+    dummy.position.set(x,y+(deckHeight(x,z)??0),z);
     dummy.rotation.y=yaw;
     dummy.scale.set(w,h,d);
     dummy.updateMatrix();

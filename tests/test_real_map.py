@@ -171,6 +171,47 @@ with sync_playwright() as pw:
         page.keyboard.type(term)
         press("Enter")
         draw("1:1   /   " + expected, term)
+        if term == "kopu tuletorn":
+            # Cast against the actual 3D terrain, not just the input height data.
+            press("F1")
+            relief = page.evaluate("""() => {
+              const render=renderer.render;
+              let sample;
+              renderer.render=function(area,eye){
+                const terrain=area.getObjectByName("Hiiumaa 1:1 · maapind");
+                area.updateMatrixWorld(true);
+                const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0),0,160);
+                function ground(x,z){
+                  ray.ray.origin.set(x,150,z);
+                  return ray.intersectObjects(terrain.children,false)[0]?.point.y;
+                }
+                const {x,y,z}=eye.position, road=[], tower=area.getObjectByName("Kõpu tuletorn");
+                area.traverse(mesh=>{
+                  if(mesh.name!=="Hiiumaa 1:1 · sõiduteed"||road.length>=16)return;
+                  const {position,paintHeight}=mesh.geometry.attributes, indices=mesh.geometry.index.array;
+                  for(let i=0;i<indices.length && road.length<16;i+=3){
+                    const a=indices[i],b=indices[i+1],c=indices[i+2];
+                    const px=(position.getX(a)+position.getX(b)+position.getX(c))/3;
+                    const pz=(position.getZ(a)+position.getZ(b)+position.getZ(c))/3;
+                    if(Math.hypot(px-x,pz-z)>180)continue;
+                    const py=(position.getY(a)+position.getY(b)+position.getY(c))/3;
+                    const lift=(paintHeight.getX(a)+paintHeight.getX(b)+paintHeight.getX(c))/3;
+                    const surface=ground(px,pz);
+                    if(Number.isFinite(surface))road.push(py-surface-lift);
+                  }
+                });
+                sample={eye:y, ground:ground(x,z), tower:tower.position.y,
+                  lower:ground(x+160,z), road, tiles:terrain.children.length};
+                return render.call(this,area,eye);
+              };
+              try { window.labels=[];drawIsland(); } finally { renderer.render=render; }
+              return sample;
+            }""")
+            assert 59 < relief["ground"] < 66 and 64 < relief["tower"] < 68, relief
+            assert abs(relief["eye"] - relief["ground"] - 1.69) < .02, relief
+            assert relief["ground"] - relief["lower"] > 2 and 0 < relief["tiles"] <= 121, relief
+            assert len(relief["road"]) == 16 and max(map(abs, relief["road"])) < .015, relief
+            press("F1")
         if term in ("selver","kardla kool","kardla pohikool","hiiu konsum"):
             fid = {"selver":251781723,"hiiu konsum":31299699}.get(term,220617690)
             press("h")
@@ -310,6 +351,8 @@ with sync_playwright() as pw:
       const car=area.children[0];
       if(!car || Math.abs(car.position.x+1.35)>.001 || car.position.z!==-200)
         throw Error("Cars did not enter the right lane on the scale map");
+      if(cars.blocks(1.12,car.position.z,1.18))
+        throw Error("A car blocked the opposite lane without touching it");
       for(let i=0;i<320;i++)cars.tick(.1,0,0,false);
       if(car.position.z < -8 || car.position.z > -3.299 || !cars.blocks(car.position.x,car.position.z,.38))
         throw Error("A metre-scale car failed to stop for a walker: " + car.position.z);
@@ -422,5 +465,443 @@ with sync_playwright() as pw:
     assert restored["position"] == [travelled["x"], travelled["z"]], (restored, travelled)
     assert "1:1   /   Rookopli" in restored["labels"], restored
     assert "Läbitud 0,002 km  ·  Maapind 3,2 m" in restored["labels"], restored
+    # The first campaign job uses the real buildings, the designated car,
+    # and the very same story index and money as the compact campaign.
+    money = page.evaluate("s.money")
+    press("/")
+    page.keyboard.type("selver")
+    press("Enter")
+    press("e")
+    offer = page.evaluate("s.realOpening")
+    assert offer and offer["step"] == 0 and offer["parked"][:2] == [947, 927], offer
+    assert page.evaluate("s.story === 0 && !drive")
+    press("Home")
+    assert page.evaluate("s.realOpening.at") == offer["at"]
+    press("Escape")
+    assert page.evaluate("JSON.parse(localStorage.hiiu1).realOpening.step === 0")
+    # Use a saved on-foot checkpoint in the car park. No teleport should
+    # occur while the quest is running through the user-facing controls.
+    page.evaluate("s.realOpening.at=s.realOpening.parked.slice();save()")
+    page.reload(timeout=300000)
+    open_real_menu()
+    assert page.evaluate("s.realOpening.step === 0")
+    press("f")
+    running = page.evaluate("s.realOpening")
+    assert running["step"] == 1 and running["driving"] and 180 < running["left"] < 280, running
+    assert page.evaluate("""() => {
+      const probe=driveSave(s).realOpening;
+      const invalid=savedRealOpening({...s.realOpening,left:-1},0);
+      return probe.left===s.realOpening.left && probe.parked[0]===947 && invalid===null;
+    }""")
+    press("Escape")
+    # An arrival on foot is not enough. Resume the car next to the school
+    # and complete only after getting in and stopping at the marked spot.
+    page.evaluate("""() => {
+      Object.assign(s.realOpening,{at:[264,-90,0],parked:[264,-90,0],driving:false});
+      save();
+    }""")
+    page.locator('#start [data-do="real"]').click()
+    page.evaluate("realIsland.enter()")
+    page.evaluate("drawIsland()")
+    assert page.evaluate("s.story === 0 && s.realOpening.step === 1")
+    press("g")
+    page.evaluate("drawIsland()")
+    assert page.evaluate("s.story === 1 && s.realOpening === null && !drive"), page.evaluate("s.realOpening")
+    assert page.evaluate("s.money") == money + page.evaluate("storyDrives[0].pay")
+    assert page.evaluate("JSON.parse(localStorage.hiiu1).story === 1")
+    press("e")
+    page.evaluate("drawIsland()")
+    assert page.evaluate("s.money") == money + page.evaluate("storyDrives[0].pay")
+    # Load from recorded checkpoints on the measured museum plot and quay.
+    def photo_checkpoint(i):
+        press("Escape")
+        page.evaluate("""i => {
+          const [x,z]=realPhotoStops[i].point;
+          localStorage.hiiuRealIsland=JSON.stringify({x,z,angle:0,zoom:0,
+              focus:"Pikk Maja",distance:0});
+        }""", i)
+        page.reload(timeout=300000)
+        open_real_menu()
+        return page.evaluate("""() => {
+          const render=renderer.render;
+          let at;
+          renderer.render=(area,eye)=>{at=[eye.position.x,eye.position.z];};
+          try {drawIsland();} finally {renderer.render=render;}
+          return at;
+        }""")
+
+    first_at = photo_checkpoint(0)
+    assert first_at == page.evaluate("realPhotoStops[0].point"), first_at
+    press("e")
+    assert page.evaluate("s.realPhoto === 1 && s.story === 1 && !drive")
+    press("Home")
+    assert page.evaluate("driveSave(s).realPhoto === 1")
+    second_at = photo_checkpoint(1)
+    assert second_at == page.evaluate("realPhotoStops[1].point"), second_at
+    press("g")
+    press("e")
+    assert page.evaluate("s.realPhoto === 1"), "A driver could inspect the facade"
+    press("g")
+    press("e")
+    assert page.evaluate("s.realPhoto === 2")
+    quay_at = photo_checkpoint(2)
+    assert quay_at == page.evaluate("realPhotoStops[2].point"), quay_at
+    press("e")
+    assert page.evaluate("s.realPhoto === 3")
+    photo_checkpoint(0)
+    press("e")
+    assert page.evaluate("s.story === 2 && s.realPhoto === 0")
+    assert page.evaluate("s.money") == money + page.evaluate("storyDrives[0].pay + storyDrives[1].pay")
+    press("e")
+    assert page.evaluate("s.story === 2"), "The photo story rewarded the player twice"
+    # A full-scale round trip has separate deadlines and retains its leg on reload.
+    def kopu_checkpoint(i):
+        press("Escape")
+        page.evaluate("""i => {
+          const [x,z]=realKopuStops[i].point;
+          localStorage.hiiuRealIsland=JSON.stringify({x,z,angle:0,zoom:0,
+              focus:realKopuStops[i].name,distance:0});
+        }""", i)
+        page.reload(timeout=300000)
+        open_real_menu()
+
+    kopu_checkpoint(0)
+    press("e")
+    assert page.evaluate("s.realKopu?.leg === 0 && s.realKopu.left > 2500"), page.evaluate("s.realKopu")
+    kopu_checkpoint(1)
+    assert page.evaluate("s.realKopu.leg === 0 && driveSave(s).realKopu.left > 2500")
+    page.evaluate("drawIsland()")
+    assert page.evaluate("s.realKopu.leg === 0"), "On foot advanced the driving leg"
+    press("g")
+    page.evaluate("drawIsland()")
+    assert page.evaluate("s.realKopu?.leg === 1 && s.realKopu.left > 2500"), page.evaluate("s.realKopu")
+    kopu_checkpoint(0)
+    page.evaluate("drawIsland()")
+    assert page.evaluate("s.story === 3 && s.realKopu === null"), page.evaluate("s.realKopu")
+    assert page.evaluate("s.money") == money + page.evaluate("storyDrives.slice(0,3).reduce((a,p)=>a+p.pay,0)")
+    # The test drive reuses the real-road campaign checkpoints and fails cleanly on time.
+    kopu_checkpoint(0)
+    press("e")
+    trial = page.evaluate("s.realTrial")
+    assert trial and trial["leg"] == 0 and 230 < trial["left"] < 340, trial
+    assert page.evaluate("driveSave(s).realTrial.leg === 0")
+    page.evaluate("s.realTrial.left=.001")
+    page.wait_for_timeout(20)
+    page.evaluate("drawIsland()")
+    assert page.evaluate("s.realTrial === null && s.story === 3")
+    press("e")
+    press("g")
+    for leg in range(4):
+        press("Escape")
+        page.evaluate("""leg => {
+          const {name,point:[x,z]}=realTrialStops[leg];
+          localStorage.hiiuRealIsland=JSON.stringify({x,z,angle:0,zoom:0,focus:name,distance:0});
+        }""", leg)
+        page.reload(timeout=300000)
+        open_real_menu()
+        page.evaluate("drawIsland()")
+        if leg < 3:
+            assert page.evaluate("s.realTrial?.leg") == leg + 1
+    assert page.evaluate("s.story === 4 && s.realTrial === null")
+    assert page.evaluate("s.money") == money + page.evaluate("storyDrives.slice(0,4).reduce((a,p)=>a+p.pay,0)")
+    # Real-scale patrols reach a stopped player and give up after losing sight.
+    assert page.evaluate("""() => {
+      const area=new T.Group(), original=sirenSound;
+      sirenSound=()=>{};
+      const road={
+        nearbyTraffic:()=>[[[0,-165],[0,-60],[0,20]]],
+        find:(at,to)=>({points:[at,to]}),
+      };
+      try {
+        const patrol=makeRealPolice(area,road,()=>0,()=>true);
+        let result;
+        for(let i=0;i<800&&!result;i++)result=patrol.tick(.05,0,0,0,2);
+        if(result!=="fine"||area.children.length)throw Error("A real-scale patrol did not fine the stopped driver");
+        const absent=makeRealPolice(area,{nearbyTraffic:()=>[]},()=>0,()=>true);
+        result=null;
+        for(let i=0;i<600&&!result;i++)result=absent.tick(.05,i*1.6,0,32,2);
+        if(result!=="escaped")throw Error("Real-scale police did not give up when out of range");
+        return true;
+      }finally{sirenSound=original;}
+    }""")
+    def key_checkpoint(index):
+        press("Escape")
+        page.evaluate("""index => {
+          const {name,point:[x,z]}=realWrongKeyStops[index];
+          localStorage.hiiuRealIsland=JSON.stringify({x,z,angle:0,zoom:0,focus:name,distance:0});
+        }""", index)
+        page.reload(timeout=300000)
+        open_real_menu()
+
+    key_checkpoint(0)
+    press("e")
+    assert page.evaluate("s.realWrongKey?.step") == 0
+    key_checkpoint(1)
+    press("g")
+    assert page.evaluate("s.realWrongKey?.step") == 1
+    assert page.evaluate("""() => {
+      const render=renderer.render;
+      let patrols=0;
+      renderer.render=area=>{patrols=area.children.filter(c=>c.name==="Hiiumaa 1:1 · politseipatrull").length;};
+      try {drawIsland();} finally {renderer.render=render;}
+      return patrols>0;
+    }""")
+    assert page.evaluate("driveSave(s).realWrongKey.step === 1 && policeFine(2) > 0")
+    # The ferry deadline uses the same minute-scale highway distances after restore.
+    press("Escape")
+    page.evaluate("""() => {
+      s.story=5;
+      save();
+      const {name,point:[x,z]}=realFerryStart;
+      localStorage.hiiuRealIsland=JSON.stringify({x,z,angle:0,zoom:0,focus:name,distance:0});
+    }""")
+    page.reload(timeout=300000)
+    open_real_menu()
+    press("e")
+    assert page.evaluate("s.realFerry?.leg === 0 && s.realFerry.left >= 3300")
+    press("g")
+    for leg in range(3):
+        press("Escape")
+        page.evaluate("""leg => {
+          const {name,point:[x,z]}=realFerryStops[leg];
+          localStorage.hiiuRealIsland=JSON.stringify({x,z,angle:0,zoom:0,focus:name,distance:0});
+        }""", leg)
+        page.reload(timeout=300000)
+        open_real_menu()
+        page.evaluate("drawIsland()")
+        if leg==0:
+            assert page.evaluate("s.realFerry?.leg === 1 && s.realFerry.left >= 4450")
+        elif leg==1:
+            assert page.evaluate("s.realFerry?.leg === 2 && s.realFerry.left >= 44")
+    assert page.evaluate("s.story === 6 && s.realFerry === null")
+    # First launch from a legacy save starts near the closest real landmark.
+    press("Escape")
+    legacy = page.evaluate("""() => {
+      [s.x,s.y]=places[6].slice(0,2);
+      s.money=77;
+      save();
+      localStorage.removeItem("hiiuRealIsland");
+      return JSON.parse(localStorage.hiiu1);
+    }""")
+    page.reload(timeout=300000)
+    open_real_menu()
+    migrated = page.evaluate("JSON.parse(localStorage.hiiuRealIsland)")
+    assert migrated["focus"] == "Sõru sadam" and migrated["distance"] == 0, migrated
+    assert math.hypot(migrated["x"]+12919.7,migrated["z"]-33947.5) < 280, migrated
+    assert page.evaluate("JSON.parse(localStorage.hiiu1)") == legacy
+    press("Escape")
+    page.evaluate("[s.x,s.y]=places[4].slice(0,2);save()")
+    page.reload(timeout=300000)
+    open_real_menu()
+    assert page.evaluate("JSON.parse(localStorage.hiiuRealIsland)") == migrated
+    assert page.evaluate("s.money===77 && s.story===6")
+    # A repeatable fare uses the shared job counter and preserves its timer.
+    press("Escape")
+    page.evaluate("""() => {
+      const {name,point:[x,z]}=realTaxiStart;
+      s.jobs=0;
+      save();
+      localStorage.hiiuRealIsland=JSON.stringify({x,z,angle:0,zoom:0,focus:name,distance:0});
+    }""")
+    page.reload(timeout=300000)
+    open_real_menu()
+    press("e")
+    assert page.evaluate("s.realTaxi === null")
+    press("g")
+    press("e")
+    fare = page.evaluate("s.realTaxi")
+    assert fare and fare["destination"] == 0 and 430 < fare["metres"] < 460 and fare["limit"] == 75
+    press("Escape")
+    page.evaluate("""() => {
+      const {name,point:[x,z]}=realTaxiStops[0];
+      localStorage.hiiuRealIsland=JSON.stringify({x,z,angle:0,zoom:0,focus:name,distance:0});
+    }""")
+    page.reload(timeout=300000)
+    open_real_menu()
+    payout = page.evaluate("economy.taxi(s.realTaxi.metres)+realTaxiTip(economy.taxi(s.realTaxi.metres),s.realTaxi)")
+    page.evaluate("drawIsland()")
+    assert page.evaluate("[s.money,s.jobs,s.story,s.realTaxi]") == [77+payout, 1, 6, None]
+    page.evaluate("drawIsland()")
+    assert page.evaluate("s.money") == 77+payout
+    # The 1:1 shops use the same purse, basket and prices as the compact map.
+    press("Escape")
+    page.evaluate("""() => {
+      s.money=0;
+      save();
+      localStorage.hiiuRealIsland=JSON.stringify({x:970.88,z:889.286,angle:0,zoom:0,
+          focus:"Selver",distance:0});
+    }""")
+    page.reload(timeout=300000)
+    open_real_menu()
+    press("e")
+    assert page.evaluate("s.money===0")
+    page.evaluate("s.money=18")
+    press("e")
+    assert page.evaluate("s.money===18-economy.coffee")
+    page.evaluate("s.basket=3")
+    press("e")
+    assert page.evaluate("s.basket===0 && s.money===18-economy.coffee+3*economy.forage")
+    press("Escape")
+    assert page.evaluate("JSON.parse(localStorage.hiiu1).basket===0")
+    # The 1:1 renderer shares the campaign's night lighting and two kinds of precipitation.
+    press("Escape")
+    open_real_menu()
+    assert page.evaluate("""() => {
+      const render=renderer.render, old=s.islandSeconds, weather=prefs.weather, season=prefs.season;
+      let area;
+      renderer.render=scene=>{area=scene;};
+      try{
+        s.islandSeconds=(23-15-1/3)*120;
+        setWeatherMode(2);
+        atmosphereTick(0);
+        drawIsland();
+        const sun=area.children.find(c=>c.isDirectionalLight);
+        if(sun.intensity>=.65)throw Error("The measured map kept daylight-strength lighting at night");
+        s.islandSeconds=20;
+        setWeatherMode(1);
+        for(const [winter,kind] of [[0,"isLineSegments"],[1,"isPoints"]]){
+          prefs.season=winter;
+          atmosphereTick(0);
+          drawIsland();
+          if(!area.children.some(c=>c[kind]&&c.visible&&c.material.uniforms?.power))
+            throw Error("The measured map is missing "+(winter?"snow":"rain"));
+        }
+        return true;
+      }finally {
+        renderer.render=render;
+        s.islandSeconds=old;setWeatherMode(weather);prefs.season=season;
+        atmosphereTick(0);
+      }
+    }""")
+    # Export and import the actual version-one JSON file through the backup UI.
+    press("Escape")
+    snapshot = page.evaluate("realIsland.backupView()")
+    money = page.evaluate("s.money")
+    page.evaluate("startPanel.close();backupHome()")
+    with page.expect_download() as downloaded:
+        page.get_by_text("Laadi varukoopia alla", exact=True).click()
+    exported=Path(downloaded.value.path()).read_bytes()
+    assert json.loads(exported)["realMap"] == snapshot
+    page.evaluate("localStorage.removeItem('hiiuRealIsland');s.money=0")
+    with page.expect_file_chooser() as picker:
+        page.get_by_text("Taasta failist", exact=True).click()
+    picker.value.set_files({"name":"varukoopia.json","mimeType":"application/json","buffer":exported})
+    page.get_by_role("heading", name="Asenda praegune mänguseis?").wait_for()
+    page.locator("#book footer").get_by_text("Taasta failist", exact=True).click()
+    assert page.evaluate("realIsland.backupView()") == snapshot
+    assert page.evaluate("s.money") == money
+    # Custom keys still work when opening the measured map after a reload.
+    press("Escape")
+    page.evaluate("""() => {
+      prefs.bindings.walk.forward="]";
+      prefs.bindings.car.accelerate=".";
+      savePrefs();
+      localStorage.hiiuRealIsland=JSON.stringify({x:-29.58,z:-6.34,angle:0,zoom:0,
+          focus:"Kärdla taksopeatus",distance:0});
+    }""")
+    page.reload(timeout=300000)
+    open_real_menu()
+
+    def real_controls(key, frames):
+        page.keyboard.down(key)
+        result=page.evaluate("""frames => {
+          const now=performance.now,render=renderer.render;let time=Math.max(now.call(performance),window.fakeTime||0),pos; // Never behind the last call: dt must not go negative.
+          performance.now=()=>time;
+          renderer.render=(area,eye)=>{pos=[eye.position.x,eye.position.z];};
+          try{
+            window.labels=[];
+            for(let i=0;i<frames;i++){time+=50;drawIsland();}
+            return {pos,label:labels.find(line=>line.includes("Liigu"))};
+          }finally{renderer.render=render;performance.now=now;window.fakeTime=time;}
+        }""",frames)
+        page.keyboard.up(key)
+        return result
+
+    ignored=real_controls("w",20)
+    walked=real_controls("]",20)
+    assert ignored["pos"]==[-29.58,-6.34] and walked["pos"][1]<-8.3 and "] A S D" in walked["label"], (ignored, walked)
+    press("g")
+    ignored=real_controls("w",20)
+    drove=real_controls(".",34)
+    assert ignored["label"].startswith("0 km/h") and drove["pos"][1]<ignored["pos"][1]-2 and ". A S D" in drove["label"]
+    assert page.evaluate("""() => {
+      const render=renderer.render;
+      let car;
+      renderer.render=area=>{car=area.children.find(c=>c.visible&&c.userData.wheels?.length===4&&
+        c.name!=="Hiiumaa 1:1 · liiklus");};
+      try{drawIsland();}finally{renderer.render=render;}
+      return !!car?.userData.kit && !!carSpec(car);
+    }""")
+
+    # The same engine bus should make a sound on the real map and go quiet when leaving.
+    page.evaluate("""() => {
+      const write=AudioParam.prototype.setTargetAtTime;
+      window.engineGains=[];
+      AudioParam.prototype.setTargetAtTime=function(value,...args){
+        if(this===engine?.gain.gain)engineGains.push(value);
+        return write.call(this,value,...args);
+      };
+      drawIsland();
+    }""")
+    assert page.evaluate("engineGains.at(-1)>0")
+    press("Escape")
+    assert page.evaluate("engineGains.at(-1)===0")
+
+    # The aeroplane takes off from the mapped Kärdla runway and cannot be left in the air.
+    open_real_menu()
+    press("/")
+    page.keyboard.type("Lennuk")
+    press("Enter")
+    press("f")
+    page.keyboard.down("Space")
+    real_controls("w", 200)
+    page.keyboard.up("Space")
+    height = "Number(labels.filter(l=>l.startsWith('Lennuk ·')).at(-1).split('·')[2].trim().split(' ')[0])"
+    assert page.evaluate(height) > 10, page.evaluate("labels.slice(-12)")
+    press("f")
+    real_controls("w", 2)
+    assert page.evaluate(height) > 10
+    press("Escape")
+    # The real petrol station fills the same tank and charges the same purse.
+    page.evaluate("""() => {
+      s.money=54;
+      setFuel(0);
+      save();
+      localStorage.hiiuRealIsland=JSON.stringify({x:1037,z:915.3,angle:-1.24,zoom:0,
+          focus:"Neste",distance:0});
+    }""")
+    page.reload(timeout=300000)
+    open_real_menu()
+    press("g")
+    press("9")
+    assert page.evaluate("s.money===0 && fuelLeft()===54/economy.fuel")
+    press("Escape")
+    assert page.evaluate("JSON.parse(localStorage.hiiu1).fuel[myCar.userData.look[1]]===54/economy.fuel")
+    # All three boats can be found by name, boarded and driven, and leave the
+    # last shore position in the save when the metre-scale view closes.
+    for name in ("Merike","Katariina","Leiger"):
+        open_real_menu()
+        press("/")
+        page.keyboard.type(name)
+        press("Enter")
+        press("f")
+        press("f")
+        press("f")
+        key=page.evaluate("prefs.bindings.car.accelerate")
+        page.keyboard.down(key)
+        boat_trip=page.evaluate("""name=>{
+          const now=performance.now,render=renderer.render;
+          let t=now.call(performance), boat, start;
+          performance.now=()=>t;renderer.render=area=>{boat=area.getObjectByName("Hiiumaa 1:1 · "+name);};
+          try{
+            drawIsland();start=boat.position.clone();
+            for(let i=0;i<100;i++){t+=50;drawIsland();}
+            return {distance:boat.position.distanceTo(start),visible:boat.visible};
+          }finally {performance.now=now;renderer.render=render;}
+        }""",name)
+        page.keyboard.up(key)
+        assert boat_trip["visible"] and boat_trip["distance"]>10, (name,boat_trip)
+        press("Escape")
+        assert page.evaluate("JSON.parse(localStorage.hiiuRealIsland).focus").endswith("· "+name)
     assert not errors, errors
     browser.close()

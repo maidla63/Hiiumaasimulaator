@@ -29,15 +29,15 @@ function savedBuilds(data) {
 }
 const buildOf = (car) => s.builds?.[car.userData.look?.[1]];
 const partLevel = (id) => (id === "engine" ? s.tune : buildOf(myCar)?.[id]) || 0;
-function fitParts(b = buildOf(myCar) || {}, engine = s.tune || 0) {
+function fitParts(b = buildOf(myCar) || {}, engine = s.tune || 0, parts = tuning) {
   // Read by driveFourWheels before every step.
   // Each level adds 10% to the previous level's power.
-  tuning.power = 1.1 ** Math.max(0, Math.min(4, engine));
-  tuning.shift = 0.2 - 0.07 * (b.gearbox || 0);
-  tuning.grip = 1 + 0.035 * (b.tyres || 0) + 0.01 * (b.springs || 0);
-  tuning.brake = 1 + 0.07 * (b.brakes || 0);
-  tuning.mass = 1 - 0.035 * (b.weight || 0);
-  tuning.soft = 1 - 0.17 * (b.springs || 0);
+  parts.power = 1.1 ** Math.max(0, Math.min(4, engine));
+  parts.shift = 0.2 - 0.07 * (b.gearbox || 0);
+  parts.grip = 1 + 0.035 * (b.tyres || 0) + 0.01 * (b.springs || 0);
+  parts.brake = 1 + 0.07 * (b.brakes || 0);
+  parts.mass = 1 - 0.035 * (b.weight || 0);
+  parts.soft = 1 - 0.17 * (b.springs || 0);
 }
 const darkGlass = [];
 function dressCar(car, build = {}) {

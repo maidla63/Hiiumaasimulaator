@@ -1,6 +1,8 @@
 // Coordinates are metres east and south of Keskväljak. A polygon contains its
 // outside ring followed by any holes. Roads start with the highway type.
-function buildRealRoads(group, T, roads, water, land, areas={}) {
+function buildRealRoads(group, T, roads, water, land, areas={}, elevation=null) {
+  let terrain;
+  const heightAt=(x,z)=>terrain?.height(x,z)??0;
   const size = 320, chunks = new Map(), active = new Map(), ground = new T.Group();
   group.add(ground);
 
@@ -44,16 +46,17 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
   }
   // Keep the paint above asphalt and shoulders even at a grazing camera angle.
   material.onBeforeCompile = shader => {
-    shader.vertexShader = shader.vertexShader.replace("#include <project_vertex>",
-      "#include <project_vertex>\n gl_Position.z -= position.y * 0.00004 * gl_Position.w;");
+    shader.vertexShader = "attribute float paintHeight;\n" + shader.vertexShader.replace("#include <project_vertex>",
+      "#include <project_vertex>\n gl_Position.z -= paintHeight * 0.00004 * gl_Position.w;");
   };
   const colours = new Map();
-  function batch() {
-    const xyz = [], rgb = [], uv = [], indices = [];
+  function batch(drape=false) {
+    const xyz = [], rgb = [], uv = [], paintHeight = [], indices = [];
     function point(x, y, z, tint) {
       if (!colours.has(tint)) colours.set(tint, new T.Color(tint));
       const c = colours.get(tint);
-      xyz.push(x, y, z);
+      xyz.push(x, y + (drape?heightAt(x,z):0), z);
+      paintHeight.push(y);
       rgb.push(c.r, c.g, c.b);
       uv.push(x / 8, z / 8);
     }
@@ -62,6 +65,7 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
       geometry.setAttribute("position", new T.Float32BufferAttribute(xyz, 3));
       geometry.setAttribute("color", new T.Float32BufferAttribute(rgb, 3));
       geometry.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+      geometry.setAttribute("paintHeight", new T.Float32BufferAttribute(paintHeight, 1));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
       const mesh = new T.Mesh(geometry, material);
@@ -95,7 +99,7 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
           }
         }
       }
-      if (!rings.length) continue;
+      if (!rings.length || terrain) continue;
       const base = buf.count(), triangles = T.ShapeUtils.triangulateShape(rings[0], rings.slice(1));
       for (const ring of rings) for (const p of ring) buf.point(p.x, y, p.y, tint);
       // A positive winding in the x,z plane points down in Three.js.
@@ -149,13 +153,16 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
     }
   }
   ocean.material=waves;
-  surfaces(land, coast, 0, 0x85a559,-29);
   const palette={industrial:0x989893,commercial:0xb6b3a5,farmland:0xb4b36e,meadow:0x9ca960,
     grassland:0x9bad65,scrub:0x68894c,allotments:0x879353,park:0x709a58,cemetery:0x65894b,
     village_green:0x859e56,grass:0x94ae60,pitch:0x60915a,beach:0xe6d7ae,sand:0xd9c699};
-  let order=-28;
-  for(const [kind,tint] of Object.entries(palette)){
-    if(areas[kind])surfaces(areas[kind],null,0,tint,order++);
+  if(elevation)terrain=buildRealTerrain(group,T,elevation,land,water,areas,palette);
+  surfaces(land, coast, 0, 0x85a559,-29);
+  if(!terrain){
+    let order=-28;
+    for(const [kind,tint] of Object.entries(palette)){
+      if(areas[kind])surfaces(areas[kind],null,0,tint,order++);
+    }
   }
   surfaces(water, lakes, .015, 0x4a92a2,-1);
 
@@ -208,8 +215,8 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
       }
     }
   }
-  function lineAt(x,z,radius) {
-    let stream = false;
+  function lineAt(x,z,radius,surface=false) {
+    let stream = false, loose = null;
     const right = Math.floor((x+radius)/cell), bottom = Math.floor((z+radius)/cell);
     for (let a = Math.floor((x-radius)/cell); a <= right; a++) {
       for (let b = Math.floor((z-radius)/cell); b <= bottom; b++) {
@@ -219,12 +226,18 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
           const dx = x-p.x, dz = z-p.z, t = Math.max(0, Math.min(p.len, dx*p.u + dz*p.v));
           const ex = dx-t*p.u, ez = dz-t*p.v, width = p.radius + radius;
           if (ex*ex + ez*ez > width*width) continue;
-          if (!streams.has(p.kind)) return "road"; // Bridges take priority.
+          if (!streams.has(p.kind)) {
+            if(!surface)return "road"; // Bridges take priority.
+            if(p.kind==="shore")loose??="sand";
+            else if(p.kind==="track"||p.kind==="path")loose="gravel";
+            else return "asphalt";
+            continue;
+          }
           stream = true;
         }
       }
     }
-    return stream ? "water" : null;
+    return surface ? loose : stream ? "water" : null;
   }
   function nearRoad(x,z,radius = 0) {
     return lineAt(x,z,radius) === "road";
@@ -235,26 +248,33 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
   }
 
   function build(paths) {
-    const buf = batch();
+    const buf = batch(true);
     for (const {kind,x,z,u,v,len,offset,radius:r} of paths) {
+      function polygon(points,y,tint) {
+        function add(corners){
+          const first=buf.count();
+          for(const [east,south] of corners)buf.point(east,y,south,tint);
+          for(let n=1;n+1<corners.length;n++)buf.indices.push(first,first+n,first+n+1);
+        }
+        if(terrain)onRealTerrain(points,add);
+        else add(points);
+      }
+      function roadPoint(t,side){
+        return [x+u*t-v*side,z+v*t+u*side];
+      }
       function strip(left, right, y, tint, a = 0, b = len) {
-        const i = buf.count();
-        buf.point(x+u*a-v*left, y,z+v*a+u*left,tint);
-        buf.point(x+u*a-v*right,y,z+v*a+u*right,tint);
-        buf.point(x+u*b-v*left, y,z+v*b+u*left,tint);
-        buf.point(x+u*b-v*right,y,z+v*b+u*right,tint);
-        buf.indices.push(i,i+1,i+2,i+2,i+1,i+3);
+        polygon([roadPoint(a,left),roadPoint(a,right),roadPoint(b,right),roadPoint(b,left)],y,tint);
       }
       // Half-octagons round the ends and close the gaps on the outside of bends.
       function ribbon(w, y, tint) {
         strip(-w,w,y,tint);
         for (const sign of [-1,1]) {
-          const t = sign < 0 ? 0 : len, i = buf.count();
+          const t = sign < 0 ? 0 : len, corners=[];
           for (let j = 0; j <= 4; j++) {
             const a = t + sign*w*Math.sin(j*Math.PI/4), b = sign*w*Math.cos(j*Math.PI/4);
-            buf.point(x+u*a-v*b,y,z+v*a+u*b,tint);
+            corners.push(roadPoint(a,b));
           }
-          buf.indices.push(i,i+1,i+2,i,i+2,i+3,i,i+3,i+4);
+          polygon(corners,y,tint);
         }
       }
       if (kind === "shore") {
@@ -289,11 +309,14 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
         }
       }
     }
-    return buf.finish();
+    const mesh=buf.finish();
+    mesh.name="Hiiumaa 1:1 · sõiduteed";
+    return mesh;
   }
   let lastX = Infinity, lastZ = Infinity;
   function update(x,z,dt=0) {
     rippleTime.value+=dt;
+    terrain?.update(x,z);
     if (Math.hypot(x-lastX,z-lastZ) < 64) return;
     lastX = x;
     lastZ = z;
@@ -330,6 +353,7 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
   }
   function dispose() {
     group.remove(ground);
+    terrain?.dispose();
     for (const mesh of ground.children) mesh.geometry.dispose();
     material.dispose();
     background.dispose();
@@ -344,5 +368,5 @@ function buildRealRoads(group, T, roads, water, land, areas={}) {
     ground.clear();
   }
   update(0,0);
-  return {update, isWater, nearRoad, dispose};
+  return {update, isWater, nearRoad, surfaceAt:(x,z)=>lineAt(x,z,.45,true)||"grass", heightAt, dispose};
 }

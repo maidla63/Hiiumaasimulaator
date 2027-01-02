@@ -29,19 +29,23 @@ function savedFuel(data) {
   return Object.fromEntries(Object.entries(data && typeof data === "object" ? data : {})
     .filter(([plate, v]) => plate.length <= 24 && Number.isFinite(v) && v >= 0 && v <= 120).slice(-80));
 }
-function carClass() {
-  const spec = carSpec();
+function carClass(car = myCar) {
+  const spec = carSpec(car);
   if (!spec) return null;
   spec.name ??= Object.keys(carSpecs).find((k) => carSpecs[k] === spec);
   return economy.cars[spec.name];
 }
-function fuelLeft() {
-  const kind = carClass();
-  return kind ? Math.min(kind.tank, s.fuel?.[myCar.userData.look?.[1]] ?? kind.tank) : 1;
+function fuelLeft(car = myCar) {
+  const kind = carClass(car);
+  return kind ? Math.min(kind.tank, s.fuel?.[car.userData.look?.[1]] ?? kind.tank) : 1;
 }
 const outOfFuel = () => fuelLeft() <= 0;
-function setFuel(litres) {
-  (s.fuel ??= {})[myCar.userData.look[1]] = Math.max(0, Math.min(carClass().tank, litres));
+function setFuel(litres, car = myCar) {
+  (s.fuel ??= {})[car.userData.look[1]] = Math.max(0, Math.min(carClass(car).tank, litres));
+}
+function fuelUsed(spec, load, dt, scale = 1) {
+  // A petrol engine drinks about a third of a litre per kilowatt-hour, a diesel a quarter less.
+  return dt * scale * (0.0003 + spec.power * load * 0.000094) * (spec.diesel ? 0.75 : 1);
 }
 function fuelTick(dt) {
   if (!s.car || craft || !carSpec()) return;
@@ -50,9 +54,8 @@ function fuelTick(dt) {
     if (route.length) route = [];
     return;
   }
-  // A petrol engine drinks about a third of a litre per kilowatt-hour, a diesel a quarter less.
   const load = route.length ? 0.18 : Math.abs(telemetry.throttle) * motor.rev;
-  const left = before - dt * economy.burn * (0.0003 + spec.power * load * 0.000094) * (spec.diesel ? 0.75 : 1);
+  const left = before - fuelUsed(spec, load, dt, economy.burn);
   setFuel(left);
   const low = carClass().tank * 0.12;
   if (left <= 0) {

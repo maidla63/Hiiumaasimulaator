@@ -1,12 +1,13 @@
 // The shop shells use the mapped footprints and heights. Panes, materials,
 // parking bays and the market square's three regulars are interpretations.
-function detailShops(group, T, buildings) {
+function detailShops(group, T, buildings, heightAt=()=>0) {
   const cream=0xf5f2e9, steel=0x465059, glass=0x456372, blue=0x17589b, red=0xb41f2d;
   const cube=new T.BoxGeometry(), matte=new T.MeshLambertMaterial();
-  const neighbours=[];
+  const neighbours=[], entrances=[];
   function shop(id, selver) {
     const [,height,ring]=buildings.find(b=>b[0]===id);
     const store=new T.Group(), shape=new T.Shape();
+    store.position.y=selver?heightAt(978,865):heightAt(-6,-106);
     group.add(store);
     shape.moveTo(ring[0],-ring[1]);
     for(let i=2;i<ring.length;i+=2) shape.lineTo(ring[i],-ring[i+1]);
@@ -64,6 +65,8 @@ function detailShops(group, T, buildings) {
         box(accent,x+side*.48,1.17,.41,.88,.12,.04);
       }
       sign("SISSEPÄÄS","#284758",x,2.84,.4,1.74,.34);
+      const at=new T.Vector3(x,0,3.55).applyMatrix4(basis);
+      entrances.push({name:selver?"Selver":"Hiiu Konsum",point:[at.x,at.z]});
     }
     function bays(x,z,n) {
       for(let i=0;i<=n;i++)box(cream,x+i*2.6,.042,z,.095,.01,4.7);
@@ -161,5 +164,5 @@ function detailShops(group, T, buildings) {
     }
   }
   update(0,0);
-  return {update};
+  return {update,entrances};
 }

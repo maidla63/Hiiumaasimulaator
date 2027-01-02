@@ -5,14 +5,17 @@
 
 Vali avamenüüst **Hiiumaa 1:1** või vajuta 3D-mängus **M** ja seejärel **1**. Selles vaates on üks maailmaühik ligikaudu üks meeter. Kaardiandmed ulatuvad koos ümbritsevate saartega umbes 65 km idast läände ja 45 km põhjast lõunasse. Kärdla keskväljaku ja Kõpu tuletorni vahe on linnulennult umbes 32,7 km.
 
-Läbitud kilomeetrid kogunevad jalgsi ja autoga liikudes. Otsinguga teise kohta hüppamine neid ei lisa. Asukoht ja vahemaa salvestuvad eraldi. Lugu, politsei ja tavaline salvestus kasutavad endiselt lühendatud mängukaarti.
+Läbitud kilomeetrid kogunevad jalgsi ja autoga liikudes. Autod kasutavad mõlemal kaardil sama mootorit, käiguvahetust ja rehvide mudelit. Ka mootori- ja sõiduheli põhinevad samadel pööretel, käigul ja pinnasel. Vihm, lumi, kruus ja muru mõjutavad haardumist päris kaardil. Otsinguga teise kohta hüppamine neid ei lisa. Asukoht ja vahemaa salvestuvad eraldi. Kui avad 1:1 kaardi vana salvestusega esimest korda, alustad oma varasema asukoha lähima kaardil tuntud koha juures. Edasi avad 1:1 kaardi sealt, kuhu viimati jäid. Päeviku varukoopia võtab kaasa ka 1:1 kaardi asukoha, läbitud kilomeetrid ja kellaaja. Suurem osa loost ja politsei kasutavad endiselt lühendatud mängukaarti. Kuue esimese loo tasu ja edenemine on kaartidel ühised.
 
 | Klahv | Tegevus |
 | --- | --- |
-| W, S, A, D | Liigu edasi või tagasi ja pööra. Jalgsi joostakse Shiftiga, autos pidurdatakse tühikuga. |
+| W, S, A, D | Liigu edasi või tagasi ja pööra. Vaikimisi joostakse Shiftiga ja kasutatakse autos käsipidurit tühikuga. Seadetes valitud klahve näed ekraanil. |
 | G | Võta auto või jätka jalgsi |
 | F1 ja hiireratas | Muuda vaadet ja kaamera kõrgust |
+| F | Mine sadamas paati. Kalda lähedal peatu ja vajuta sama klahvi kaldale astumiseks. |
 | H | Vaata otse ees oleva hoone tunnust, kaugust, aluspinda ja kõrgust |
+| Y | Vaheta automaatse ilma, saju ja selge ilma vahel |
+| 9 | Peatudes tangi. Tanklast eemal näitab teed lähimasse tanklasse. Tühja paagiga saad kütusekanistri. |
 | / | Otsi nime või koordinaate, näiteks `58.99750, 22.74703`. Vali nooleklahvide ja Enteriga. Marsruudiks vajuta Shift+Enter või sihtkoha kõrval GPS. |
 | Home | Tagasi Kärdla Keskväljakule |
 | Esc | Sulge otsing või naase sinna, kust avasid 1:1 vaate |
@@ -21,7 +24,7 @@ GPS kuvab tee pikkuse kilomeetrites ja märgib sõidutee sinise joonega. **X** e
 
 ### Maapinna kõrgus
 
-1:1 vaate asukohakaart näitab mõõdetud maapinna kõrgust. GPS-iga valitud teekonnal avab **L** mõõdetud kõrgusprofiili. Kõrgused on EH2000 süsteemis. Päris reljeef on praegu profiilil ja asukohakaardil, 3D-maastiku, teede ning hoonete kõrgus pole veel nende andmetega ühendatud.
+1:1 vaate asukohakaart näitab mõõdetud maapinna kõrgust ja GPS-i marsruudil avab **L** mõõdetud kõrgusprofiili. Kõrgused on EH2000 süsteemis. 3D-maapind, teed ja GPS-joon järgivad sama kõrguspinda. Kaamera, autod, mets ja hooned paiknevad selle järgi. Keskväljaku, modelleeritud hoonekomplekside ja parvlaevaterminalide vahetu ümbrus on mängu tarbeks tasandatud, et platsid, trepid ja laadimisrambid omavahel sobiksid. Pinnavõrk ei kirjelda sildade ja tunnelite eraldi korruseid.
 
 Alusandmed on Maa- ja Ruumiameti maapinna kõrgusmudel 25 m (LiDAR 2021–2024). Lõikasime Hiiumaa osa välja ja proovistasime selle mängu 50 m võrgule. Mäng ei laadi töötamise ajal andmeid võrgust. [Andmeallikas](https://geoportaal.maaruum.ee/eng/spatial-data/elevation-data/download-elevation-data-p664.html) · [Avaandmete litsents](https://geoportaal.maaruum.ee/opendata-licence)
 
@@ -32,6 +35,87 @@ python3 -m pip install rasterio==1.5.2
 python3 tools/pack_real_elevation.py DTM_25m_eesti.tif
 python3 tools/pack.py
 ```
+
+### Ilm ja kellaaeg
+
+1:1 vaates kehtib sama 48-minutiline ööpäev kui põhimängus. Öösel valgustab maastikku kuu. Suvel sajab vihma ja talvel lund. Kohaotsingu ajal kell seisab ning mängu uuesti avamisel jätkub kell salvestatud ajast.
+
+| Ilm | Enne | Pärast |
+| --- | --- | --- |
+| Öö kell 23.00 | ![Öö enne](pildid/selver-oo-enne.jpg) | ![Öö pärast](pildid/selver-oo-parast.jpg) |
+| Vihm kell 15.30 | ![Vihm enne](pildid/selver-vihm-enne.jpg) | ![Vihm pärast](pildid/selver-vihm-parast.jpg) |
+
+### Esimene ots
+
+1:1 kaardil otsi Selverit või vajuta **R**, et näha teed Joonaseni. Räägi temaga **E**-ga, võta parklas punane WMB klahviga **F** või **G** ning sõida Kärdla kooli põhjapoolse sissesõidu juurde. Tasu saad, kui auto on märgitud kohas peatunud. Taimer arvestab päris teepikkust. Ülesande ajal töötab otsingu GPS, kohale hüppamine on lukus. **Q** katkestab ülesande.
+
+![GPS Selverist Kärdla kooli](pildid/esimene-ots-marsruut.jpg)
+
+![Ülesande lõpetamine Kärdla kooli juures](pildid/esimene-ots-kool.jpg)
+
+### Pika Maja foto
+
+Pärast jäätiste viimist räägi Pika Maja juures Velloga. Võrdle fotot maja fassaadiga, käi Kärdla sadama kai juures ja tule Vello juurde tagasi. Kõigis kolmes kohas tegutsetakse jalgsi klahviga **E**. **R** näitab teed järgmisse kohta, **Q** katkestab loo. Pooleli jäänud samm taastub mängu uuesti avamisel. Pika Maja ja kai vahel on GPS-i järgi ligi kilomeeter.
+
+![Kärdla sadama kai ülesande ajal](pildid/pika-maja-sadam.jpg)
+
+![Tagasi Pika Maja juures pärast ülesande lõpetamist](pildid/pika-maja-tagasi.jpg)
+
+### Kõpu tuli
+
+Otsi Kärdlas Pompsude töökoda ja räägi Volliga. Sõida Kõpu tuletorni parklasse, peatu märgil ning too vana lamp töökotta. Üks ots on umbes 39,55 km ja selleks on 46 minutit. Taimer peatub, kui sulged 1:1 kaardi või avad kohaotsingu. Sõidu suund ja aeg taastuvad salvestusest.
+
+![Kõpu parkla pärast esimest sõitu](pildid/kopu-tule-parkla.jpg)
+
+![Tagasi töökojas pärast 79 km sõitu](pildid/kopu-tule-tagasi.jpg)
+
+### Pompsude proovisõit
+
+Räägi Sassiga töökoja juures ja sõida järjest Kärdla-Nõmme metsateele, Kärdla-Nõmme ristmikule, Selveri juurdesõidule ning tagasi töökotta. Viimases punktis peatu. Iga lõigu aeg arvestab selle teepikkust ja GPS liigub ise järgmisele punktile. Ring on umbes 10,85 km pikk.
+
+![Proovisõit pärast Kärdla-Nõmme metsatee kontrollpunkti](pildid/proovisoit-metsatee.jpg)
+
+![Proovisõit lõpetatud Pompsude töökojas](pildid/proovisoit-tagasi.jpg)
+
+### Vale võti
+
+Räägi Heltermaa sadamas Reinuga. Võta Selveri juurest roheline WMB ning kaota jälitavad politseiautod enne sadamasse naasmist. Kinnipidamisel saad trahvi ka siis, kui raha on otsas. Lugu jätkub ja politsei eest tuleb endiselt pääseda.
+
+![Reinule auto tagasi viimine Heltermaal](pildid/vale-voti-heltermaa.jpg)
+
+### Viimane praam
+
+Kapten Leida ootab Sõru sadamas. Too pass Ristna lõunarannast ja sõida Heltermaale. Esimene sõit on umbes 50 km, teine umbes 66 km. Sadama sissesõidust juhatab GPS eraldi viimase parkimiskohani. Kui politsei sind teel peatab, saad trahvi ja ajavõtt jätkub.
+
+![Pass leitud Ristna lõunarannas](pildid/viimase-praami-pass.jpg)
+
+![Viimase praami lugu lõpetatud Heltermaal](pildid/viimane-praam-heltermaal.jpg)
+
+### Paadid
+
+Merike ootab Kärdla sadamas, Katariina Orjakul ja Leiger Kalanas. Otsi paati nime järgi ja mine kaile. Paatidel on põhimänguga sama juhitavus. Kaardi sulgemisel salvestub lähim sobiv koht kaldal. Avaveelt lahkudes alustad järgmine kord paadi kodusadamast.
+
+| Kärdla sadam | Orjaku sadam | Kalana sadam |
+| --- | --- | --- |
+| ![Merike](pildid/paat-merike.jpg) | ![Katariina](pildid/paat-katariina.jpg) | ![Leiger](pildid/paat-leiger.jpg) |
+
+### Takso
+
+Istu autosse ja otsi Kärdla taksopeatust. Peatu ning võta klient klahviga **E** peale. Sõidud viivad Kärdla kooli, sadamasse ja Selveri juurde. Sõiduraha sõltub teepikkusest ning jootraha sellest, kui palju aega jäi ja kui rahul klient oli. Pooleli jäänud sõit taastub mängu uuesti avamisel. **Q** tühistab sõidu.
+
+![Lõpetatud taksosõit Kärdla kooli juures](pildid/takso-kooli-soit.jpg)
+
+### Tanklad
+
+1:1 kaardil saab tankida Kärdlas, Käinas ja Emmaste kandis. Peatu tankla juures ja vajuta **9**. Paak ja raha on lühendatud kaardiga ühised ning sõit kulutab kütust päris vahemaa järgi.
+
+![Tankimine Kärdla Nestes](pildid/kaardi-tankimine.jpg)
+
+### Selver ja Hiiu Konsum
+
+Mine poe sissepääsu juurde ja vajuta **E**. Kui korvis on seeni või marju, saad need maha müüa. Tühja korviga ostad kohvi ja piruka ning liigud pool minutit kiiremini. Poe tehingud kasutavad sama raha ja korvi kui lühendatud kaart.
+
+Pooleliolev sõit salvestub. Loo lõpetamine kummalgi kaardil viib sama salvestuse järgmisse peatükki.
 
 ### Kärdla Keskväljak
 
@@ -115,3 +199,7 @@ Mängus jäävad Keskväljak ja Kärdla Põhikool Selverist loodesse. Kool on v�
 ## Keskväljak
 
 Hiiu Konsumi keskpunkt on mängus (634, 127,3) ja purskkaev (634,6, 141,7). Peatuste tähised ja mänguväljak jäävad purskkaevust lõuna poole. Samaaria, Gahwa, turismiinfo ja kultuurikeskus on nihutatud mõne mängumeetri võrra, et uste juurde jääks käiguruumi. Turuletid on Uue tänava lõunaküljel. Väljaku sillutis, tänavakell, valgustus ja hoonete välisilme on kunstniku tõlgendus.
+
+## Lennuk
+
+`src/real-flight.js` kasutab põhimängu lennukit ja `navigatePlane` füüsikat. Lennuk seisab kaardiandmete pikimal `runway` real (otsingus „Lennuk · Kärdla lennuväli“). Iga takistus loetakse 14 m kõrguseks; katuste ja puude päris kõrgused, langevari ja õhupost on veel üle toomata.

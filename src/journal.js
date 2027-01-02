@@ -374,8 +374,11 @@ function launchGame(api) {
 // A downloaded HTML file may have a different storage origin after an update.
 function exportAlbum() {
   const link = document.createElement("a");
+  const view=realIsland.backupView();
+  const data={version:1,game:s};
+  if(view)data.realMap=view;
   const url = URL.createObjectURL(
-    new Blob([JSON.stringify({ version: 1, game: s })], {
+    new Blob([JSON.stringify(data)], {
       type: "application/json",
     }),
   );
@@ -450,7 +453,10 @@ function importAlbum() {
     if (!file) return;
     try {
       if (file.size > 50000) throw Error();
-      const candidate = validateAlbum(JSON.parse(await file.text()));
+      const data=JSON.parse(await file.text());
+      const candidate=validateAlbum(data);
+      const realView=savedRealMapView(data.realMap);
+      if(data.realMap!=null&&!realView)throw Error();
       if (!book.open) return;
       const main = panel(
         "VARUKOOPIA",
@@ -464,6 +470,7 @@ function importAlbum() {
             failDrive("");
             clearPolice();
             s = candidate;
+            realIsland.replaceBackupView(realView);
             if (renderer) wearOutfit();
             restorePrison();
             boost = 0;
