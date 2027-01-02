@@ -343,7 +343,7 @@ function bell() {
   } catch {}
 }
 function collect() {
-  if (race) return;
+  if (onTheClock()) return;
   s.gems ??= [];
   tokens.forEach((m, i) => {
     if (
@@ -517,7 +517,7 @@ function renderWorld(dt) {
   updateLook();
   tokens.forEach((m, i) => {
     m.visible =
-      dist(m.position.x, m.position.z) < 110 && !race && !s.gems?.includes(i);
+      dist(m.position.x, m.position.z) < 110 && !onTheClock() && !s.gems?.includes(i);
     m.rotation.y = clock * 2;
     m.position.y =
       ground(m.position.x, m.position.z) + 1.15 + 0.12 * sin(clock * 3 + i);

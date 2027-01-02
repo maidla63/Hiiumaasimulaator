@@ -822,7 +822,7 @@ function introCamera(dt) {
   } else if (since > 2.4) skipIntro();
 }
 function drawIntro(W, H) {
-  const { at, lines, line, since, title, pay, card, chapter, vote } = intro, bar = H * 0.115 * Math.min(1, at * 3);
+  const { at, lines, line, since, title, pay, card, chapter, vote } = intro, bar = H * 0.075 * Math.min(1, at * 3);
   ctx.fillStyle = "#050708";
   if (card) {
     ctx.globalAlpha = Math.min(1, (card - since) * 1.6);
@@ -837,15 +837,7 @@ function drawIntro(W, H) {
   const text = lines[line];
   if (text) {
     const [name, words] = text.split(" • ");
-    // Two rows at most, broken between words.
-    ctx.font = "700 27px " + uiFont;
-    const rows = [""];
-    for (const word of words.split(" ")) {
-      if (rows.at(-1) && ctx.measureText(rows.at(-1) + " " + word).width > W * 0.78) rows.push("");
-      rows[rows.length - 1] += (rows.at(-1) && " ") + word;
-    }
-    shade(name, W / 2, H - bar - 26 - rows.length * 34, 18, ui.gold, "center");
-    rows.forEach((row, i) => shade(row, W / 2, H - bar - 26 - (rows.length - 1 - i) * 34, 27, ui.cream, "center", 700));
+    subtitle(name, textRows(words, Math.min(900, W * 0.7), 27), W / 2, H - bar - 22, 27);
     if (vote && line === lines.length - 1) sagaEnds.forEach(([name], i) => {
       const [x, y, w, h] = voteButton(i, W, H);
       box(x, y, w, h, "rgba(8,18,24,.86)", 12);
@@ -858,7 +850,9 @@ function drawIntro(W, H) {
     shade(pay ? "Tasu " + pay + " €" : "Aitäh, et tulid. Saar jääb sulle lahti.", W - 60, H - bar - 28, 24, ui.gold, "right");
     ctx.globalAlpha = 1;
   }
-  shade(vote ? "E   Edasi" : "E   Edasi     Tühik   Jäta vahele", W - 40, bar / 2 + 6, 16, ui.soft, "right");
+  ctx.globalAlpha = 0.8;
+  shade(vote ? "E   Edasi" : "E   Edasi     Tühik   Jäta vahele", W - 28, H - bar / 2 + 6, 16, ui.soft, "right", 600);
+  ctx.globalAlpha = 1;
 }
 const voteButton = (i, W, H) => [W / 2 - 230, H * 0.42 + i * 68, 460, 54];
 function introClick(x, y) {

@@ -1,5 +1,6 @@
 // Driving jobs: taxi tips, fragile courier loads, time trials and stunt jumps.
-// The jobs run as ordinary `drive` missions, so GPS, the beam and P → 1 (cancel) work as usual.
+// The jobs run as ordinary `drive` missions, so GPS and P → 1 (cancel) work as usual. Nothing is drawn
+// on the road for them: the way is shown on the minimap.
 // Medal limits are seconds: gold, silver, bronze. tests/test_jobs.py drives every route in an E36.
 const trialRoutes = [
   { id: "kopu", name: "Kõpu maantee", limits: [33, 40, 52], way: [[548, 306], [480, 321], [404, 354], [311, 366], [232, 385]] },
@@ -14,7 +15,9 @@ const jobSpots = [
   ...trialRoutes.map((route) => ({ kind: "trial", route, name: route.name, text: "Ajavõtt: " + route.name, at: route.way[0], tone: "#e0562f", sign: "⚑" })),
 ];
 let taxiNext = 0, jobHitAt = -9, tracksPage = false, jobGate, jobGateStep = -1, jumpFrom = -1, jumpX = 0, jumpZ = 0;
-const jobRings = [], trialLast = [0, 0];
+const trialLast = [0, 0];
+// Taxi, courier, time trial or sprint: the road stays clear of markers and crystals.
+const onTheClock = () => !!(race || drive?.job || drive?.kind === "trial");
 
 function savedTrials(data) {
   // Best time and medal per route. Older saves have neither.
@@ -211,22 +214,16 @@ function jobPhone(k) {
   if (s.car && dist(...route.way[0]) < 8) startTrial(route);
   else {
     setWaypoint(...route.way[0]);
-    say("Kaardil: " + route.name + ". Sõida stardiringi ja vajuta E.");
+    say("Kaardil: " + route.name + ". Sõida starti ja vajuta E.");
   }
   return true;
 }
-function jobMarks(mark) {
-  for (const one of jobSpots) mark(one.at[0], one.at[1], 8, one.tone, one.sign);
-  ramps.forEach((r, i) => mark(r.x, r.z, 6, s.jumps?.[i] >= 12 ? "#3f9a57" : "#b98545", "↗"));
+function jobMarks(mark, details = true) {
+  // Job starts stay on the map while driving: nothing on the road marks them.
+  if (details || s.car && !drive) for (const one of jobSpots) mark(one.at[0], one.at[1], 8, one.tone, one.sign);
+  if (details) ramps.forEach((r, i) => mark(r.x, r.z, 6, s.jumps?.[i] >= 12 ? "#3f9a57" : "#b98545", "↗"));
 }
 function setupJobs() {
-  const ring = new T.RingGeometry(2.6, 3.4, 32).rotateX(-pi / 2);
-  for (const one of jobSpots) {
-    const mesh = new T.Mesh(ring, new T.MeshBasicMaterial({ color: one.tone, transparent: true, opacity: 0.75, depthWrite: false }));
-    mesh.position.set(one.at[0], ground(...one.at) + 0.2, one.at[1]);
-    scene.add(mesh);
-    jobRings.push(mesh);
-  }
   // One gate is moved from checkpoint to checkpoint.
   jobGate = new T.Group();
   for (const side of [-1, 1]) model(jobGate, cube, 0xe0562f, side * 5, 2.2, 0, 0.3, 4.4, 0.3);
@@ -236,10 +233,6 @@ function setupJobs() {
 }
 function jobTick(dt) {
   if (!phone) tracksPage = false;
-  for (let i = 0; i < jobRings.length; i++) {
-    const { at } = jobSpots[i];
-    jobRings[i].visible = !drive && !race && dist(at[0], at[1]) < 150;
-  }
   const trial = drive?.kind === "trial";
   if (jobGate) jobGate.visible = trial;
   if (!trial) return;

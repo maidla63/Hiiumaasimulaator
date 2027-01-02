@@ -64,11 +64,16 @@ check = """() => {
         if (drive || bottles.some(b => b.visible) || s.money !== reward || s.jobs !== jobsBefore + 1) stop('Cancel', kind)
     }
 
+    // Only "Name • words" has a speaker; status lines use two spaces around the dot.
+    const speakers = ['Klient • Aitäh!', 'Sihtkoht  •  Kõpu', 'Vello sai 1 €  •  Sul on 5 €'].map(text => speakerLine(text)[0])
+    if (speakers.join() !== 'Klient,,') stop('Speaker', speakers)
+
     // Taxi: E at the stand, pay with tip, the next fare on E, cancel from the phone.
     const taxiSpot = jobSpots[0].at, fares = []
     for (const shocks of [0, 3]) {
         sit(taxiSpot); taxiNext = 0
         if (!jobKey() || drive?.job !== 'taxi') stop('Taxi start')
+        updateMissions(.02); if (beam.visible) stop('Marker on the road in a taxi job')
         const fare = drive.pay, money = s.money
         arrive(); if (drive.step !== 1) stop('Pickup')
         for (let i = 0; i < shocks; i++) { clock += 2; crashCar(14) }
@@ -180,6 +185,7 @@ check = """() => {
     if (paid.join() !== [0, 60, 0, 340, 0, 0].join() || s.trials.kopu.time !== gold || s.trials.kopu.medal !== 3) stop('Medals', paid, s.trials.kopu.time)
     sit(kopu.way[0]); jobKey(); navigate(); if (!drive || route.length) stop('R during a trial')
     updateMissions(dt); if (drive.time) stop('Clock runs while standing')
+    if (beam.visible) stop('Marker on the road in a trial')
     route = [[s.x + 30, s.y]]; updateMissions(dt); if (drive) stop('Autopilot')
     route = []; jobKey(); s.x += 100; updateMissions(dt); if (drive) stop('Teleport')
     sit(kopu.way[0]); jobKey(); money = s.money; phone = true; phoneKey('1'); if (drive || s.money !== money) stop('Cancel trial')
@@ -194,6 +200,7 @@ check = """() => {
     phoneKey('h')
     if(drive?.title!==sideDrives.firewood.title || !drive.steps[1].load || drive.steps[0].take!=='880 MAA')stop('Firewood pickup')
     const [,,firstHouse,secondHouse]=drive.steps
+    updateMissions(.02); if(!beam.visible)stop('Side job marker')
     if(!firstHouse.stop||!secondHouse.stop||Math.hypot(firstHouse.to[0]-secondHouse.to[0],firstHouse.to[1]-secondHouse.to[1])<=60)stop('Firewood houses')
     phone=true;phoneKey('1');phone=true
     for (let i = 0; i < phoneApps().length; i++) { const [, v, size] = appSpot(i); if (v + size + 20 > phoneFrame().y + phoneFrame().h - 12) stop('Icons leave the phone') }

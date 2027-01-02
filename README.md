@@ -143,7 +143,7 @@ Kärdla kasvas 19. sajandil kalevivabriku ümber. [Hiiumaa Muuseumi Pikk Maja](h
 
 **Joonase tööotsad.** Telefonis saad valida Pitsu jalutuskäigu **5**, IT-abi **6**, õhtuse kalapüügi **7** või Selveri külmaringi **8**. Kui Pitsu jääb takistuse taha, oota paar sekundit ja ta jõuab sulle järele. Peatu tähise juures ja vajuta **E**. IT-tööl mine jalgsi Selveri kassasse, ühenda kaablid, paranda Tubalas raadio ja tee poes proovimakse. **Esc** sulgeb kassa ilma etappide vahelejätmiseta.
 
-**Sõidutööd.** Takso (jootraha sõltub kiirusest ja sujuvusest), õrna kauba kuller, kolm ajavõttu medalitega ja kuus puidust hüpet. Sõida autoga kaardimärgi rõngale ja vajuta **E**, või ava telefon: **2** kuller, **3** takso, **9** rajad.
+**Sõidutööd.** Takso (jootraha sõltub kiirusest ja sujuvusest), õrna kauba kuller, kolm ajavõttu medalitega ja kuus puidust hüpet. Sõida autoga kaardil oleva märgi juurde ja vajuta **E**, või ava telefon: **2** kuller, **3** takso, **9** rajad.
 
 Saldo leiad telefonist. Ava **P**-ga telefon ja vali **Rahakott** või vajuta telefonis **R**. Säästude jaoks vajuta **1**, et panna hoiule kuni 100 €, või **2**, et võtta välja kuni 100 €. Trahvid sääste ei vähenda. Kui GPS juhatab teed, näitab kompaktne minikaart teekonna järelejäänud pikkust.
 

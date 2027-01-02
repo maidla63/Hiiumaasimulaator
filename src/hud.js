@@ -14,6 +14,48 @@ function shade(text, x, y, size, color, align = "left", weight = 800) {
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
 }
+// ---- Conversation text: no panel, soft shadow, the speaker in an accent colour. ----
+function speakerLine(text) {
+  // "Name • words". Status lines use wider gaps around their dots.
+  const said = /^(\p{Lu}[\p{L} .-]{0,22}?) • (?! )(.+)$/u.exec(text);
+  return said && !said[1].endsWith(" ") ? [said[1], said[2]] : ["", text];
+}
+function textRows(text, width, size) {
+  ctx.font = "600 " + size + "px " + uiFont;
+  const rows = [""];
+  for (const word of text.split(" ")) {
+    if (rows.at(-1) && ctx.measureText(rows.at(-1) + " " + word).width > width) rows.push(word);
+    else rows[rows.length - 1] += (rows.at(-1) && " ") + word;
+  }
+  return rows;
+}
+function softText(text, x, y, size, color, weight = 600) {
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,.95)";
+  ctx.shadowBlur = 5;
+  ctx.shadowOffsetY = 1.5;
+  txt(text, x, y, size, color, "center", weight, uiFont);
+  // A second pass deepens the shadow, so white letters also read against a bright sky.
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+function subtitle(name, rows, x, bottom, size) {
+  const step = size * 1.28, top = bottom - (rows.length - 1) * step - (name ? size * 1.15 : 0);
+  ctx.font = "600 " + size + "px " + uiFont;
+  const half = Math.max(...rows.map((row) => ctx.measureText(row).width)) / 2 + 90, high = bottom - top + size * 2.4;
+  ctx.save();
+  ctx.translate(x, (top + bottom) / 2 - size * 0.35);
+  ctx.scale(half, high / 2);
+  const dim = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  dim.addColorStop(0, "rgba(4,8,12,.5)");
+  dim.addColorStop(0.65, "rgba(4,8,12,.32)");
+  dim.addColorStop(1, "rgba(4,8,12,0)");
+  ctx.fillStyle = dim;
+  ctx.fillRect(-1, -1, 2, 2);
+  ctx.restore();
+  if (name) softText(name, x, top, size * 0.72, ui.gold, 800);
+  rows.forEach((row, i) => softText(row, x, bottom - (rows.length - 1 - i) * step, size, "#ffffff"));
+}
 function keycap(key, x, y, size = 17) {
   // A key drawn like a real one. Returns where the text after it starts.
   ctx.font = "800 " + size + "px " + uiFont;
@@ -55,7 +97,7 @@ function trail(points, width, color) {
 }
 // On foot the screen stays clean until the map has something to guide.
 function guiding() {
-  return !prefs.mapAuto || !!(s.car || s.ride || s.scooter || craft || waypoint || route.length || drive || stars);
+  return !prefs.mapAuto || !!(s.car || s.ride || s.scooter || craft || race || waypoint || route.length || drive || stars);
 }
 function miniShown() {
   return prefs.map < 2 && guiding();
@@ -100,11 +142,11 @@ function mapMarks(k, turn = 0) {
     if (!classicMode) roadside.map(mark);
     sights.forEach((one) => mark(one.at[0], one.at[1], 8, one.tone, one.icon, "#fffaf0"));
     for (const [kind, one] of Object.entries(gadgets)) if (!s.arms.includes(kind)) mark(one.at[0], one.at[1], 8, "#2b2f33", "✦", ui.gold);
-    jobMarks(mark);
     mark(...clothingStop, 8, "#c95287", "8");
     mark(...dealer, 8, "#25c8af", "O");
     mark(...jailhouse, 8, "#4b5960", "V", "#fffaf0");
   }
+  jobMarks(mark, details);
   for (const end of roadEnds) if (end.closed) mark(end.x,end.z,7,"#c43428","−","#fff");
   const needsFuel = s.car && carSpec() && fuelLeft() / carClass().tank <= 0.2;
   if (details || needsFuel) for (const one of stations) mark(...one.at, 7, "#1f6f8b", "+", "#fffaf0");
@@ -112,7 +154,7 @@ function mapMarks(k, turn = 0) {
   const start = !drive && (details || !gps) && giverSpot();
   if (start) mark(start[0], start[1], 10, ui.green, "!");
   const goal = wayGoal();
-  if (goal) mark(goal[0], goal[1], 10, drive ? ui.gold : ui.line, drive ? "★" : "");
+  if (goal) mark(goal[0], goal[1], 10, drive || race ? ui.gold : ui.line, drive || race ? "★" : "");
   const quest = target();
   if (quest >= 0) at(places[quest][0], places[quest][1], 1 / k, () => {
     ctx.beginPath();
@@ -128,7 +170,6 @@ function mapMarks(k, turn = 0) {
     ctx.fillStyle = Math.floor(clock * 3) % 2 ? "rgba(47,107,255,.28)" : "rgba(224,50,60,.28)";
     ctx.fill();
   }
-  if (race) mark(...circuit[race.next], 10, ui.gold);
 }
 function playerArrow(k, angle) {
   ctx.save();
@@ -140,11 +181,18 @@ function playerArrow(k, angle) {
   line(arrow, "#ffffff", 0, true);
   ctx.restore();
 }
+function tripLeft() {
+  // Distance along the GPS line, or nothing while there is none.
+  const trip = directions();
+  if (!trip) return "";
+  const first = gps.path[0];
+  return km(Math.max(0, trip.total + dist(...first) - Math.hypot(trip.x - first[0], trip.y - first[1])));
+}
 function taskLines() {
   // The most urgent goal first: race, mission, then the original quest.
   const job = craftLines();
   if (job) return job;
-  if (race) return ["Heltermaa sprint", "Värav " + race.next + " / 4", "T   Katkesta"];
+  if (race) return ["Heltermaa sprint", ["Värav " + race.next + " / 4", tripLeft()].filter(Boolean).join("  •  "), "T   Katkesta"];
   if (drive) {
     const step = drive.steps[drive.step];
     const title = drive.kind === "story" ? (s.story + 1) + "/" + storyDrives.length + "  •  " + drive.title : drive.title;
@@ -166,7 +214,13 @@ function taskLines() {
     if (step.full && drive.charge < 100 && onBicycle()) hint = "Vänta veel " + Math.ceil((100-drive.charge)*3.3) + " m";
     if (drive.kind === "trial") hint = s.car ? "P → 1   Katkesta" : "F   Istu rooli";
     const status = step.charge ? "   •   Aku " + Math.floor(drive.charge) + "%" : jobStatus();
-    return [title + status, step.text, hint];
+    let text = step.text;
+    const goal = (drive.job || drive.kind === "trial") && driveTarget();
+    if (goal) {
+      text = [text, tripLeft()].filter(Boolean).join("  •  ");
+      if (drive.job && s.car && dist(...goal) < 9) hint = "Peatu siin";
+    }
+    return [title + status, text, hint];
   }
   if (mission()) return ["Reisipäevik  " + (progress().task + 1) + " / " + total, mission()[2] + ": " + places[target()][2], nearest() === target() ? "E   Alusta ülesannet" : "R   Näita teed"];
   const quest = ["Räägi Joonas Telleriga", "Too koolist dünamo", "Otsi üles Pompsud", "Vänta aku täis rattaga", "Vii aku Selverisse", ""][s.stage];
@@ -297,11 +351,8 @@ function hud() {
     const radius = Math.min((mini.w / 2 - 15) / Math.abs(nx),
       ((ny > 0 ? mini.h - riderY : riderY) - 15) / Math.abs(ny));
     shade("N", mini.x + mini.w / 2 + nx * radius, y + riderY + ny * radius + 5, 13, ui.cream, "center");
-    const trip = directions();
-    if (trip) {
-      const first = gps.path[0], remaining = trip.total + dist(...first) - Math.hypot(trip.x - first[0], trip.y - first[1]);
-      shade(km(Math.max(0, remaining)), mini.x + 12, y + 25, 14, ui.cream);
-    }
+    const left = tripLeft();
+    if (left) shade(left, mini.x + 12, y + 25, 14, ui.cream);
   }
   if (!race && !s.jail) drawPhoneShortcut(H);
   // Quest battery and counters above the minimap.
@@ -318,18 +369,22 @@ function hud() {
   drawRideStatus(y);
   wildlife.hud(W,H);
   drawCraft(W, H);
+  // The spoken or status line, measured first so the key prompts can make room for it.
+  let line = null;
+  if (clock < until || clock < boost) {
+    const words = clock < until ? message : "Kiirendus  " + Math.ceil(boost - clock) + " s";
+    const [name, said] = speakerLine(words);
+    // Beside the dashboard the line has less room.
+    const side = craft || s.car ? mini.x + mini.w + 12 : 40;
+    // With a large HUD scale there is no room beside it, so the line goes above the map instead.
+    const beside = W - 2 * side >= 420, rows = textRows(said, Math.min(760, beside ? W - 2 * side : W - 80), 24);
+    line = [name, rows, W / 2, beside ? H - (craft ? 52 : 36) : H - mini.h - 90, 24];
+  }
+  promptLift = line ? Math.max(0, H - line[3] - 36 + (line[1].length - 1) * 31 + (line[0] ? 28 : 0) - 6) : 0;
   if (!s.jail) prompts(W, H);
   drawJail(W, H);
   drawBubble(W, H);
-  if (clock < until || clock < boost) {
-    // Subtitles.
-    const words = clock < until ? message : "Kiirendus  " + Math.ceil(boost - clock) + " s";
-    ctx.font = "700 25px " + uiFont;
-    // Beside the dashboard the line has less room. On a tall screen it goes above it instead.
-    const side = craft || s.car ? mini.x + mini.w + 12 : 0;
-    const scale = side ? Math.min(1, Math.max(0.6, (W - 2 * side) / ctx.measureText(words).width)) : 1;
-    shade(words, W / 2, H - (craft ? 56 : 46), 25 * scale, ui.cream, "center", 700);
-  }
+  if (line) subtitle(...line);
   if (banner && clock < banner.until) {
     const t = Math.min(1, (banner.until - clock) * 1.5);
     ctx.globalAlpha = t;
@@ -388,14 +443,14 @@ function promptRows(rows, W, H) {
     // Beside the hero on foot, in the middle of the road when driving.
     ctx.font = "700 19px " + uiFont;
     const w = ctx.measureText(text).width + 62;
-    promptRow(key, text, onOwnFeet() ? W / 2 + 84 : W / 2 - w / 2, H - 118 - i * 45, w, !i);
+    promptRow(key, text, onOwnFeet() ? W / 2 + 84 : W / 2 - w / 2, H - 118 - promptLift - i * 42, w, !i);
   });
 }
 function promptRow(key, text, x, y, w, first = true) {
-  box(x, y, w, 38, ui.dark, 6);
-  if (first) box(x, y, 4, 38, ui.peach, 2);
-  txt(text, keycap(key, x + 11, y + 25, 17), y + 25.5, 19, ui.cream, "left", 700, uiFont);
+  box(x, y, w, 36, first ? "rgba(8,14,20,.66)" : "rgba(8,14,20,.46)", 18);
+  txt(text, keycap(key, x + 13, y + 23.5, 15), y + 24.5, 18, first ? ui.cream : ui.soft, "left", 650, uiFont);
 }
+let promptLift = 0;
 let keysOpen = false;
 function sheet(x, y, w, h) {
   box(x, y, w, h, "rgba(13,28,41,.95)", 12);
