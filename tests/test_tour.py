@@ -878,6 +878,32 @@ def test_tour():
             check(s.story===13&&!s.checkpoint&&s.money===money+plan.pay,'Finish after resume')
             newGame()
         }""")
+        # A choice in the talk is asked, cannot be skipped, is saved and is answered back one mission later.
+        page.evaluate("""()=>{
+            const check=(ok,why)=>{if(!ok)throw Error(why)}
+            const one=sagaChoices[50],plan=storyDrives[50]
+            check(plan.title==='Vanad kindad'&&!plan.call,'Demo mission moved')
+            for(const n of [1,2]){
+                newGame();progress();s.story=50;[s.x,s.y]=giverSpot()
+                check(startStory(),'No start');openMission(giverSpot(),plan);introCamera(1)
+                introKey(' ');introKey(' ');introKey('e')
+                check(intro&&intro.lines[intro.line]===one.ask,'Choice skipped')
+                hud()
+                if(n===1)introKey('1')
+                else{const [x,y]=voteButton(1,hudWidth,hudHeight);introClick(x+5,y+5)}
+                check(s.choices[50]===n&&intro.lines===one.options[n-1][1],'Not chosen')
+                introCamera(1);introKey(' ')
+                check(!intro&&drive?.title===plan.title,'Mission lost')
+                check(readLocalState(localStorage.hiiu1).choices[50]===n,'Not saved')
+                check(validateAlbum({version:1,game:{...s}}).choices[50]===n,'Backup lost the choice')
+                check(sagaLines(storyDrives[51]).at(-1)===one.later[n-1],'No later line')
+            }
+            progress()
+            const old={...s,story:51};delete old.choices
+            s=readLocalState(JSON.stringify(old))
+            check(!one.later.includes(sagaLines(storyDrives[51]).at(-1))&&Object.keys(validateAlbum({version:1,game:old}).choices).length===0,'Old save')
+            newGame()
+        }""")
         # The aeroplane turns freely: a full barrel roll without a limit.
         ev("""() => {
             const plane=crafts.find(one=>one.kind==='plane'), was=craft, held=keys;

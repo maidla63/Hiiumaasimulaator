@@ -751,7 +751,9 @@ function openMission(spot, plan, lines = sagaLines(plan)) {
   armed = null;
   yaw = camYaw = Math.atan2(spot[0] - s.x, s.y - spot[1]);
   const chapter = saga.findIndex((one) => storyDrives[one.from] === plan);
-  intro = { at: 0, spot, angle, name, lines, line: -1, since: 0, card: chapter < 0 ? 0 : 3.4, chapter, title: plan.title, pay: plan.pay };
+  const mission = storyDrives.indexOf(plan), choice = sagaChoices[mission];
+  if (choice) lines = [...lines, choice.ask];
+  intro = { at: 0, spot, angle, name, lines, choice: mission, options: choice?.options, line: -1, since: 0, card: chapter < 0 ? 0 : 3.4, chapter, title: plan.title, pay: plan.pay };
   until = 0;
   hushVoice();
   sagaQueue = [];
@@ -770,11 +772,11 @@ function nextLine() {
   speak(text, false, name === "Sina" ? null : giverMan);
 }
 function introChoice(n) {
-  if (intro?.vote && intro.line >= intro.lines.length - 1 && sagaEnds[n - 1]) endSaga(n);
+  if (intro?.options?.[n - 1] && intro.line >= intro.lines.length - 1) intro.vote ? endSaga(n) : answerChoice(n);
 }
 function skipIntro() {
   if (!intro || intro.at < 0.5) return !!intro;
-  if (intro.vote) {
+  if (intro.options) {
     // The decision itself cannot be skipped.
     if (intro.line < intro.lines.length - 1) {
       intro.line = intro.lines.length - 2;
@@ -818,11 +820,11 @@ function introCamera(dt) {
     if (since > intro.card) nextLine();
   } else if (text) {
     // Stay on the line until it has been said, or read when voices are off.
-    if (since > 1 + text.length * 0.06 && !voiceNow && !(intro.vote && line === lines.length - 1)) nextLine();
+    if (since > 1 + text.length * 0.06 && !voiceNow && !(intro.options && line === lines.length - 1)) nextLine();
   } else if (since > 2.4) skipIntro();
 }
 function drawIntro(W, H) {
-  const { at, lines, line, since, title, pay, card, chapter, vote } = intro, bar = H * 0.115 * Math.min(1, at * 3);
+  const { at, lines, line, since, title, pay, card, chapter, options } = intro, bar = H * 0.115 * Math.min(1, at * 3);
   ctx.fillStyle = "#050708";
   if (card) {
     ctx.globalAlpha = Math.min(1, (card - since) * 1.6);
@@ -846,11 +848,11 @@ function drawIntro(W, H) {
     }
     shade(name, W / 2, H - bar - 26 - rows.length * 34, 18, ui.gold, "center");
     rows.forEach((row, i) => shade(row, W / 2, H - bar - 26 - (rows.length - 1 - i) * 34, 27, ui.cream, "center", 700));
-    if (vote && line === lines.length - 1) sagaEnds.forEach(([name], i) => {
+    if (line === lines.length - 1) options?.forEach(([name], i) => {
       const [x, y, w, h] = voteButton(i, W, H);
       box(x, y, w, h, "rgba(8,18,24,.86)", 12);
       keycap(String(i + 1), x + 16, y + 34);
-      txt(name + (i ? "  ·  +" + economy.share + " €" : ""), x + 54, y + 35, 20, "#fff9ed", "left", 700);
+      txt(name + (i && options === sagaEnds ? "  ·  +" + economy.share + " €" : ""), x + 54, y + 35, 20, "#fff9ed", "left", 700);
     });
   } else {
     ctx.globalAlpha = Math.min(1, since * 3);
@@ -858,12 +860,12 @@ function drawIntro(W, H) {
     shade(pay ? "Tasu " + pay + " €" : "Aitäh, et tulid. Saar jääb sulle lahti.", W - 60, H - bar - 28, 24, ui.gold, "right");
     ctx.globalAlpha = 1;
   }
-  shade(vote ? "E   Edasi" : "E   Edasi     Tühik   Jäta vahele", W - 40, bar / 2 + 6, 16, ui.soft, "right");
+  shade(options ? "E   Edasi" : "E   Edasi     Tühik   Jäta vahele", W - 40, bar / 2 + 6, 16, ui.soft, "right");
 }
 const voteButton = (i, W, H) => [W / 2 - 230, H * 0.42 + i * 68, 460, 54];
 function introClick(x, y) {
-  if (intro.vote && intro.line === intro.lines.length - 1) {
-    const at = sagaEnds.findIndex((_, i) => {
+  if (intro.options && intro.line === intro.lines.length - 1) {
+    const at = intro.options.findIndex((_, i) => {
       const [u, v, w, h] = voteButton(i, hudWidth, hudHeight);
       return x > u && x < u + w && y > v && y < v + h;
     });
@@ -874,7 +876,7 @@ function introClick(x, y) {
 function introKey(k) {
   if (k === "1" || k === "2") introChoice(+k);
   else if (k === "e") {
-    if (intro.at > 0.5 && !(intro.vote && intro.line === intro.lines.length - 1)) intro.card || intro.lines[intro.line] ? nextLine() : skipIntro();
+    if (intro.at > 0.5 && !(intro.options && intro.line === intro.lines.length - 1)) intro.card || intro.lines[intro.line] ? nextLine() : skipIntro();
   } else if ([" ", "enter", "escape"].includes(k)) skipIntro();
 }
 function updateAction(dt) {

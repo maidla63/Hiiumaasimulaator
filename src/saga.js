@@ -190,6 +190,30 @@ const sagaTalk = {
   66: ["Sina • Kas see on viimane pilt?", "Mari • Viimane. Pärast seda on sinu kord otsustada."],
   67: ["Sina • Kas ma toon kasti otse kooli?", "Mari • Jah, lapsed jätsid selle jaoks aknalaua vabaks."],
 };
+// A choice ends the talk beside the giver: `ask`, two [button, lines] options and what mission `at` says for each.
+// The answer is saved in s.choices by mission index. Phone calls don't ask, so don't put one on a `call` mission.
+const sagaChoices = {
+  50: {
+    ask: "Leida • Kas sa küsid Raivolt abi eest midagi vastu ka?",
+    options: [
+      ["Aita niisama", ["Sina • Ei küsi. Kraavist tõmbamise eest arvet ei tehta.", "Leida • Õige. Nii on siin alati tehtud."]],
+      ["Küsi küttepuud kuuri", ["Sina • Küsin. Paadikuur vajab talveks küttepuid.", "Leida • Küsi pealegi. Aga supi saab ta enne arvet."]],
+    ],
+    at: 51,
+    later: [
+      "Aadu • Raivo rääkis poes, et sa ei küsinud temalt sentigi. Ta on sellest täitsa segaduses.",
+      "Aadu • Raivo saatis kuuri koorma küttepuid. Vandus terve tee, aga saatis.",
+    ],
+  },
+};
+function answerChoice(n) {
+  s.choices = { ...s.choices, [intro.choice]: n };
+  save();
+  intro.lines = intro.options[n - 1][1];
+  intro.options = null;
+  intro.line = -1;
+  nextLine();
+}
 // Said on the way: { mission: { step: lines } }.
 const sagaRide = {
   0: { 1: ["Joonas • See auto on vana, aga aus. Umbes nagu Vello."] },
@@ -231,7 +255,8 @@ const nextStoryPlan = () => voteOpen() ? null : storyDrives[s.story];
 function sagaLines(plan) {
   // The whole conversation at the start of a story mission.
   const i = storyDrives.indexOf(plan);
-  return [...(saga.find((one) => one.from === i)?.open || []), plan.offer, ...(sagaTalk[i] || [])];
+  const earlier = Object.entries(sagaChoices).flatMap(([from, one]) => one.at === i && one.later[s.choices?.[from] - 1] || []);
+  return [...(saga.find((one) => one.from === i)?.open || []), plan.offer, ...(sagaTalk[i] || []), ...earlier];
 }
 // Lines said during play wait here until nobody else is talking.
 let sagaQueue = [], sagaWait = 0;
@@ -256,7 +281,7 @@ function updateSaga() {
 }
 function openVote() {
   openMission(clearSpot(...squareStop, 4), { title: "Hääletus", offer: sagaVote[0] }, sagaVote);
-  intro.vote = true;
+  Object.assign(intro, { vote: true, options: sagaEnds });
 }
 function endSaga(n) {
   // The player's answer. Both endings are saved and the island stays open.
@@ -264,6 +289,7 @@ function endSaga(n) {
   if (n === 2) s.money += economy.share;
   save();
   intro.vote = false;
+  intro.options = null;
   intro.lines = sagaEnds[n - 1][1];
   intro.line = -1;
   nextLine();

@@ -710,7 +710,7 @@ with sync_playwright() as pw:
                 saga.forEach((one,i)=>{if(!one.title||!one.goal||!one.story||one.open.length<1||(i<saga.length-1&&!one.close))throw Error('Chapter '+i)})
                 storyDrives.forEach((plan,i)=>{if(sagaLines(plan).length<3)throw Error('No conversation: '+plan.title)})
                 for(const [i,steps] of Object.entries(sagaRide))for(const step in steps)if(!storyDrives[i]?.steps[step])throw Error('Ride talk '+i)
-                for(const line of [...saga.flatMap(one=>[...one.open,...(one.close||[])]),...Object.values(sagaTalk).flat(),...Object.values(sagaRide).flatMap(o=>Object.values(o).flat()),...sagaVote,...sagaEnds.flatMap(end=>end[1])])
+                for(const line of [...saga.flatMap(one=>[...one.open,...(one.close||[])]),...Object.values(sagaTalk).flat(),...Object.values(sagaRide).flatMap(o=>Object.values(o).flat()),...Object.values(sagaChoices).flatMap(c=>[c.ask,...c.later,...c.options.flatMap(o=>o[1])]),...sagaVote,...sagaEnds.flatMap(end=>end[1])])
                     if(!Object.hasOwn(voiceClips,line.replace(/^[^•]* • /,'')))throw Error('No voice: '+line)
                 {
                     // The vote opens on the square, cannot be skipped, and both answers end the story once.

@@ -949,6 +949,7 @@ function driveSave(g) {
     explored: savedExploration(g.explored),
     spots: Array.isArray(g.spots) ? g.spots.filter((i) => sights[i]) : [],
     story: savedStory(g.story), checkpoint: count(g.checkpoint, 0, 99), ending: count(g.ending, 0, 2),
+    choices: Object.fromEntries(Object.entries(g.choices || {}).filter(([, n]) => n === 1 || n === 2)),
     jobs: count(g.jobs, 0, 1e6),
     trials: savedTrials(g.trials), jumps: savedJumps(g.jumps),
     ...forageSave(g),
